@@ -1,0 +1,15 @@
+{
+  "trustedtaps": [
+    "felixkratz/formulae",
+    "https://github.com/austinliuigi/brew-neovim-nightly.git"
+  ],
+  "trustedcasks": [
+    "jandedobbeleer/oh-my-posh/oh-my-posh",
+    "nikitabobko/tap/aerospace"
+  ],
+  "trustedformulae": [
+    "anomalyco/tap/opencode-v2",
+    "felixkratz/formulae/borders",
+    "jandedobbeleer/oh-my-posh/oh-my-posh"
+  ]
+}

@@ -1,0 +1,17 @@
+# Zsh compiled files
+*.zwc
+.zcompdump*
+.zcompcache*
+
+# Zsh specifics
+.zsh_history
+.zsh_sessions
+
+# Machine-local overrides
+local.zsh
+
+# macOS metadata
+.DS_Store
+
+# Tutorial outline
+TUTORIAL.md

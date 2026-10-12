@@ -1,13 +1,3 @@
-kickstart
-LazyVim
-NvChad
-MiniNvim
 .DS_Store
-.vscode
-WeBull Desktop
-.mono
-gh
-TestNvim
-github-copilot
-nvim.bak
-TechDeus
+*.lock
+!agents/**/.claude/settings.json
