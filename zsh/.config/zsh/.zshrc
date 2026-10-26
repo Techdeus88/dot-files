@@ -1,4 +1,6 @@
-# Powerful zsh configuration
+# vim: ft=zsh
+
+# {Powerful zsh configuration}
 # Author: Marlon Sullivan
 # Github: https://github.com/techdeus88
 #
@@ -9,6 +11,9 @@
 #   Navigation:     zoxide, fzf, fd
 #   CLI tools:      eza, bat, nvim, ripgrep
 #   Node:           nvm
+
+# GPG needs the terminal; only meaningful in interactive shells
+export GPG_TTY=$TTY
 
 # =========================================================
 # Homebrew
@@ -130,6 +135,9 @@ zvm_after_init() {
 # =========================================================
 # Aliases
 # =========================================================
+# Misc
+alias sq='sqlite3'
+alias br='brew'
 
 # eza instead of ls
 alias ls='eza --icons=always --group-directories-first'
@@ -138,6 +146,7 @@ alias ll='eza --long --all --git --icons=always --group-directories-first'
 alias tree='eza --tree --icons'
 
 alias n='nvim'
+alias nn='nvim'
 alias vim='nvim'
 alias lg='lazygit'
 alias tms='bash "$HOME/.config/tmux/sessionizer.sh"'
@@ -184,6 +193,13 @@ lf() {
 export NVM_DIR="$HOME/.nvm"
 [[ -s "$NVM_DIR/nvm.sh" ]] && source "$NVM_DIR/nvm.sh"
 
+# pnpm
+export PNPM_HOME='/Users/techdeus/.local/share/pnpm'
+case ":$PATH:" in
+  ":$PNPM_HOME/bin:"*) ;;
+  *) export PATH="$PNPM_HOME/bin:$PATH" ;;
+esac
+# pnpm end
 # =========================================================
 # Shell integrations
 # =========================================================
@@ -213,18 +229,29 @@ _starship_transient_prompt() {
   RPROMPT=
   zle .reset-prompt
 }
-_starship_restore_prompt() { PROMPT=$_starship_full_prompt }
+_starship_restore_prompt() { 
+    PROMPT=$_starship_full_prompt 
+}
+# Pick a Neovim config (~/.config/nvim-*) with fzf and launch it
+function nvim-s() {
+  # Glob flags: `-/` dirs incl. symlinks (stow), `N` no error if none, `:t` basename
+  local dirs=( $HOME/.config/nvim-*(N-/:t) )
+  local items=( default ${dirs#nvim-} )
+
+  local choice
+  choice=$(print -l -- $items | fzf --prompt=" Select Neovim Config: " --height=40% --layout=reverse --border) || return
+
+  if [[ $choice == default ]]; then
+    nvim "$@"
+  else
+    NVIM_APPNAME="nvim-$choice" nvim "$@"
+  fi
+}
+# Short alias to easily invoke it
+alias nvims="nvim-s"
+alias ns="nvim-s"
+
 # Plain widget, not add-zle-hook-widget: zsh-vi-mode wraps it and recurses through azhw's dispatcher
 zle -N zle-line-finish _starship_transient_prompt
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd _starship_restore_prompt
-
-
-
-# pnpm
-export PNPM_HOME='/Users/techdeus/.local/share/pnpm'
-case ":$PATH:" in
-  ":$PNPM_HOME/bin:"*) ;;
-  *) export PATH="$PNPM_HOME/bin:$PATH" ;;
-esac
-# pnpm end

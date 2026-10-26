@@ -17,9 +17,7 @@
 
 -- Enable spelling and wrap for window
 vim.cmd('setlocal spell wrap')
-
--- Disable built-in `gO` mapping in favor of 'mini.basics'
-vim.keymap.del('n', 'gO', { buffer = 0 })
+vim.opt_local.conceallevel = 2
 
 -- Set markdown-specific surrounding in 'mini.surround'
 vim.b.minisurround_config = {

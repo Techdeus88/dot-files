@@ -11,14 +11,16 @@ return {
         'svelte',
         'vue',
     },
+    -- Only start in Tailwind projects (not every repo with a package.json)
     root_markers = {
         'tailwind.config.js',
         'tailwind.config.ts',
         'tailwind.config.cjs',
         'tailwind.config.mjs',
         'postcss.config.js',
-        'package.json',
+        'postcss.config.mjs',
     },
+    workspace_required = true,
     settings = {
         tailwindCSS = {
             experimental = {

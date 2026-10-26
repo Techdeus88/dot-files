@@ -7,5 +7,4 @@ return {
         'typescriptreact',
     },
     root_markers = { 'tsconfig.json', 'jsconfig.json', 'package.json' },
-    single_file_support = true,
 }

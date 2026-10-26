@@ -1,5 +1,5 @@
-std = "min"
+std = 'luajit'
 globals = {
-	"vim",
-	"Config",
+    'vim',
+    'Config',
 }

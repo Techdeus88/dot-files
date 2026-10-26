@@ -2,8 +2,13 @@ return {
     cmd = { 'vtsls', '--stdio' },
     filetypes = { 'javascript', 'javascriptreact', 'typescript', 'typescriptreact' },
     root_markers = { 'tsconfig.json', 'package.json', 'jsconfig.json', '.git' },
-    single_file_support = true,
     settings = {
+        vtsls = {
+            autoUseWorkspaceTsdk = true,
+            experimental = {
+                completion = { enableServerSideFuzzyMatch = true },
+            },
+        },
         typescript = {
             inlayHints = {
                 parameterNames = {
@@ -49,12 +54,4 @@ return {
             referencesCodeLens = { enabled = true, showOnAllFunctions = true },
         },
     },
-    vtsls = {
-        autoUseWorkspaceTsdk = true,
-        experimental = {
-            completion = { enableServerSideFuzzyMatch = true },
-        },
-    },
-    workspace = {},
-    log_level = vim.lsp.protocol.MessageType.Warning,
 }

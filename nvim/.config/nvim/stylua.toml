@@ -1,8 +1,10 @@
 syntax = "Lua52"
-column_width = 85
 line_endings = "Unix"
 indent_type = "Spaces"
 indent_width = 4
 quote_style = "AutoPreferSingle"
 call_parentheses = "Always"
 collapse_simple_statement = "Always"
+column_width = 100
+[sort_requires]
+enabled = true

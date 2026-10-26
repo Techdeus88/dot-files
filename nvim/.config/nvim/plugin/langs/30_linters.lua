@@ -1,347 +1,15 @@
 -- ============================================================================
--- LSP, FORMATTING, & LINTING
--- ============================================================================
-
---- Resolves target into (filetype, bufnr)
---- @param target? string|number Filetype string or buffer number (0 for current buffer)
---- @return string|nil filetype
---- @return number|nil bufnr
-local function resolve_target(target)
-    local bufnr = nil
-    local filetype = nil
-
-    if type(target) == 'number' then
-        bufnr = (target == 0) and vim.api.nvim_get_current_buf() or target
-        if vim.api.nvim_buf_is_valid(bufnr) then
-            filetype = vim.bo[bufnr].filetype
-        end
-    elseif type(target) == 'string' and target ~= '' then
-        filetype = target
-        local cur = vim.api.nvim_get_current_buf()
-        if vim.api.nvim_buf_is_valid(cur) and vim.bo[cur].filetype == filetype then
-            bufnr = cur
-        end
-    else
-        bufnr = vim.api.nvim_get_current_buf()
-        if vim.api.nvim_buf_is_valid(bufnr) then
-            filetype = vim.bo[bufnr].filetype
-        end
-    end
-
-    return filetype, bufnr
-end
-
--- ============================================================================
--- FORMATTING
--- ============================================================================
-
--- Exposed as `Config.formatting` (used by the statusline in 'plugin/core/ui.lua')
-local Formatting = {}
-
--- User-configurable: filetype -> shell command (stdin/stdout) or list of commands
-Formatting.formatters = {
-    lua = 'stylua --stdin-filepath % -',
-    javascript = 'prettier --stdin-filepath %',
-    typescript = 'prettier --stdin-filepath %',
-    typescriptreact = 'prettier --stdin-filepath %',
-    json = 'prettier --stdin-filepath %',
-    go = { 'goimports', 'golines', 'gofumpt' },
-}
-
---- Extract the executable binary name from a command string or table
---- @param item string|table
---- @return string|nil exe Binary executable name
---- @return string cmd Full command string
---- @return string name Display name
-local function parse_formatter_item(item)
-    local cmd_str = type(item) == 'string' and item or (item.cmd or '')
-    local exe = cmd_str:match('^%s*(%S+)')
-    local name = (type(item) == 'table' and item.name)
-        or (exe and vim.fs.basename(exe))
-        or cmd_str
-    return exe, cmd_str, name
-end
-
---- List formatters for a given file type or buffer.
---- @param filetype_or_bufnr? string|number Filetype (e.g. "lua", "go") or buffer number (0 for current).
----   Defaults to 0.
---- @param opts? table Options: { all = boolean } (if true, return all potential formatters across
----   external, lsp, and formatprg)
---- @return table[] Array of formatters: { name = string, cmd? = string, available = boolean,
----   type = "external"|"lsp"|"formatprg", active = boolean }
-function Formatting.list_formatters(filetype_or_bufnr, opts)
-    opts = opts or {}
-    local filetype, bufnr = resolve_target(filetype_or_bufnr)
-    if not filetype or filetype == '' then return {} end
-
-    local external_formatters = {}
-    local raw = Formatting.formatters[filetype]
-
-    if raw then
-        local cmds = type(raw) == 'table' and raw or { raw }
-        for _, item in ipairs(cmds) do
-            local exe, cmd_str, name = parse_formatter_item(item)
-            if exe then
-                table.insert(external_formatters, {
-                    name = name,
-                    cmd = cmd_str,
-                    available = vim.fn.executable(exe) == 1,
-                    type = 'external',
-                    active = true,
-                })
-            end
-        end
-    end
-
-    local lsp_formatters = {}
-    local checked_clients = {}
-
-    if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
-        for _, client in ipairs(vim.lsp.get_clients({ bufnr = bufnr })) do
-            if
-                client:supports_method('textDocument/formatting')
-                or client:supports_method('textDocument/rangeFormatting')
-            then
-                if not checked_clients[client.name] then
-                    checked_clients[client.name] = true
-                    table.insert(lsp_formatters, {
-                        name = client.name,
-                        available = true,
-                        type = 'lsp',
-                        active = (#external_formatters == 0),
-                    })
-                end
-            end
-        end
-    else
-        for _, client in ipairs(vim.lsp.get_clients()) do
-            local config = vim.lsp.config[client.name]
-            local fts = config and config.filetypes or {}
-            if
-                vim.tbl_contains(fts, filetype)
-                and client:supports_method('textDocument/formatting')
-            then
-                if not checked_clients[client.name] then
-                    checked_clients[client.name] = true
-                    table.insert(lsp_formatters, {
-                        name = client.name,
-                        available = true,
-                        type = 'lsp',
-                        active = (#external_formatters == 0),
-                    })
-                end
-            end
-        end
-    end
-
-    local formatprg_formatters = {}
-    if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
-        local prg = vim.bo[bufnr].formatprg
-        if prg and prg ~= '' then
-            local exe = prg:match('^%s*(%S+)') or prg
-            table.insert(formatprg_formatters, {
-                name = vim.fs.basename(exe),
-                cmd = prg,
-                available = vim.fn.executable(exe) == 1,
-                type = 'formatprg',
-                active = (#external_formatters == 0 and #lsp_formatters == 0),
-            })
-        end
-    end
-
-    if opts.all then
-        local all = {}
-        for _, f in ipairs(external_formatters) do
-            table.insert(all, f)
-        end
-        for _, f in ipairs(lsp_formatters) do
-            table.insert(all, f)
-        end
-        for _, f in ipairs(formatprg_formatters) do
-            table.insert(all, f)
-        end
-        return all
-    end
-
-    -- By default, return the active formatters that would be run for this filetype/buffer:
-    -- 1. External formatters configured in Formatting.formatters
-    if #external_formatters > 0 then return external_formatters end
-
-    -- 2. Fallback to attached LSP formatters
-    if #lsp_formatters > 0 then return lsp_formatters end
-
-    -- 3. Fallback to formatprg
-    if #formatprg_formatters > 0 then return formatprg_formatters end
-
-    return {}
-end
-
---- Convenience function to list formatters specifically for a filetype string.
---- @param filetype string E.g. "lua", "go", "javascript"
---- @param opts? table Optional options table ({ all = boolean })
---- @return table[]
-function Formatting.list_formatters_for_ft(filetype, opts)
-    return Formatting.list_formatters(filetype, opts)
-end
-
---- List all possible formatters (external, LSP, formatprg) for a filetype or buffer.
---- @param filetype_or_bufnr? string|number
---- @return table[]
-function Formatting.list_all_formatters(filetype_or_bufnr)
-    return Formatting.list_formatters(filetype_or_bufnr, { all = true })
-end
-
---- Format a buffer natively using configured external tools or LSP fallback.
---- @param bufnr? integer Buffer number (defaults to current buffer)
-function Formatting.format(bufnr)
-    if bufnr == nil or bufnr == 0 then bufnr = vim.api.nvim_get_current_buf() end
-    if not vim.api.nvim_buf_is_valid(bufnr) or not vim.bo[bufnr].modifiable then
-        return
-    end
-
-    local ft = vim.bo[bufnr].filetype
-    local raw = Formatting.formatters[ft]
-
-    if raw then
-        local cmds = type(raw) == 'table' and raw or { raw }
-        local bufname = vim.api.nvim_buf_get_name(bufnr)
-        local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
-        local current_text = table.concat(lines, '\n')
-
-        for _, item in ipairs(cmds) do
-            local exe, cmd_str = parse_formatter_item(item)
-            if exe and vim.fn.executable(exe) == 0 then
-                vim.notify(
-                    string.format(
-                        "[formatter] '%s' is not installed or not in PATH",
-                        exe
-                    ),
-                    vim.log.levels.WARN
-                )
-                return
-            end
-
-            -- Replace % with actual buffer path for tools that need it
-            local resolved = cmd_str:gsub(
-                '%%',
-                function() return vim.fn.shellescape(bufname) end
-            )
-            local output = vim.fn.system(resolved, current_text)
-
-            if vim.v.shell_error ~= 0 then
-                vim.notify(
-                    string.format(
-                        "[formatter] '%s' failed with exit code %d:\n%s",
-                        exe or cmd_str,
-                        vim.v.shell_error,
-                        output
-                    ),
-                    vim.log.levels.ERROR
-                )
-                return
-            end
-
-            current_text = output
-        end
-
-        local formatted = vim.split(current_text, '\n', { plain = true })
-        if formatted[#formatted] == '' then table.remove(formatted) end
-
-        -- Only update lines if content has changed to prevent unnecessary redraws
-        local current_str = table.concat(lines, '\n')
-        local formatted_str = table.concat(formatted, '\n')
-        if current_str ~= formatted_str then
-            local view = vim.fn.winsaveview()
-            vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, formatted)
-            vim.fn.winrestview(view)
-        end
-        return
-    end
-
-    -- Fall back to formatprg if configured
-    local prg = vim.bo[bufnr].formatprg
-    if prg and prg ~= '' then
-        local exe = prg:match('^%s*(%S+)') or prg
-        if vim.fn.executable(exe) == 1 then
-            local view = vim.fn.winsaveview()
-            vim.cmd('normal! gggqG')
-            vim.fn.winrestview(view)
-            return
-        end
-    end
-
-    -- Fall back to LSP formatting
-    for _, cl in ipairs(vim.lsp.get_clients({ bufnr = bufnr })) do
-        if cl:supports_method('textDocument/formatting') then
-            vim.lsp.buf.format({ bufnr = bufnr, async = false })
-            return
-        end
-    end
-end
-
--- Autocommand for auto-formatting on save
-local format_augroup =
-    vim.api.nvim_create_augroup('UserConfigFormatting', { clear = true })
-vim.api.nvim_create_autocmd('BufWritePre', {
-    group = format_augroup,
-    callback = function(args) Formatting.format(args.buf) end,
-})
-
--- User commands
-vim.api.nvim_create_user_command('Formatters', function(opts)
-    local target = (opts.args and opts.args ~= '') and opts.args or 0
-    local ft = resolve_target(target)
-    local all_formatters = Formatting.list_all_formatters(target)
-
-    if #all_formatters == 0 then
-        vim.notify(
-            string.format(
-                "No formatters configured or available for filetype '%s'",
-                ft or ''
-            ),
-            vim.log.levels.INFO
-        )
-        return
-    end
-
-    local lines = { string.format("Formatters for '%s':", ft) }
-    for _, f in ipairs(all_formatters) do
-        local status = f.available and 'available' or 'unavailable'
-        local active_tag = f.active and ', active' or ''
-        local detail = f.cmd and string.format(' (%s)', f.cmd) or ''
-        table.insert(
-            lines,
-            string.format(
-                '  • %s [%s]%s - %s%s',
-                f.name,
-                f.type,
-                detail,
-                status,
-                active_tag
-            )
-        )
-    end
-    vim.notify(table.concat(lines, '\n'), vim.log.levels.INFO)
-end, {
-    nargs = '?',
-    complete = 'filetype',
-    desc = 'List all formatters for a filetype or current buffer',
-})
-
-vim.api.nvim_create_user_command(
-    'Format',
-    function() Formatting.format(0) end,
-    { desc = 'Format current buffer natively' }
-)
-
-Config.formatting = Formatting
-
--- ============================================================================
 -- LINTING
 -- ============================================================================
 
--- Exposed as `Config.linting` (used by the statusline in 'plugin/core/ui.lua')
+local Langs = Config.langs
+-- Exposed as `Config.linting` (used by the statusline in 'plugin/ui/statusline.lua')
 local Linting = {}
+
+-- Session-only enable/disable state (see `session_toggles`)
+local linter_toggles = Langs.session_toggles('disabled_linters')
+Linting.is_enabled = linter_toggles.is_enabled
+Linting.buf_overrides = linter_toggles.buf_overrides
 
 -- User-configurable: filetype -> linter name or list of linter names
 Linting.linters_by_ft = {
@@ -350,7 +18,6 @@ Linting.linters_by_ft = {
     typescript = { 'eslint_d' },
     javascriptreact = { 'eslint_d' },
     typescriptreact = { 'eslint_d' },
-    json = { 'jsonlint' },
     go = { 'golangci-lint' },
     python = { 'ruff' },
     sh = { 'shellcheck' },
@@ -361,7 +28,6 @@ Linting.linters_by_ft = {
     dockerfile = { 'hadolint' },
     html = { 'htmlhint' },
     css = { 'stylelint' },
-    rust = { 'stylelint' },
 }
 
 -- Alias for convenience
@@ -503,8 +169,7 @@ local function parse_luacheck(output, bufnr)
             local row = math.max(0, tonumber(lnum) - 1)
             local c = math.max(0, tonumber(col) - 1)
             local ec = end_col and math.max(0, tonumber(end_col)) or (c + 1)
-            local severity = (code and code:sub(1, 1) == 'E')
-                    and vim.diagnostic.severity.ERROR
+            local severity = (code and code:sub(1, 1) == 'E') and vim.diagnostic.severity.ERROR
                 or vim.diagnostic.severity.WARN
 
             table.insert(diagnostics, {
@@ -529,9 +194,10 @@ end
 --- @return table[] List of diagnostics
 local function parse_golangci_lint(output, bufnr)
     local diagnostics = {}
+    local bufname = vim.api.nvim_buf_get_name(bufnr)
     for line in output:gmatch('[^\r\n]+') do
-        local _, lnum, col, msg = line:match('^([^:]+):(%d+):(%d+): (.*)$')
-        if lnum and col and msg then
+        local file, lnum, col, msg = line:match('^([^:]+):(%d+):(%d+): (.*)$')
+        if lnum and col and msg and vim.fs.normalize(file) == bufname then
             local rule = msg:match('%(([%w_%-]+)%)$')
             local clean_msg = rule and msg:gsub('%s*%([%w_%-]+%)$', '') or msg
             table.insert(diagnostics, {
@@ -555,8 +221,7 @@ end
 local function parse_yamllint(output, bufnr)
     local diagnostics = {}
     for line in output:gmatch('[^\r\n]+') do
-        local lnum, col, sev, msg, rule =
-            line:match('^[^:]+:(%d+):(%d+): %[(%a+)%] (.*) %((.*)%)$')
+        local lnum, col, sev, msg, rule = line:match('^[^:]+:(%d+):(%d+): %[(%a+)%] (.*) %((.*)%)$')
         if not lnum then
             lnum, col, sev, msg = line:match('^[^:]+:(%d+):(%d+): %[(%a+)%] (.*)$')
         end
@@ -673,11 +338,10 @@ Linting.linter_configs = {
         cmd = 'selene',
         args = { '--display-style', 'quiet', '-' },
         stdin = true,
-        parser = function(output, bufnr)
-            return parse_generic(output, bufnr, 'selene')
-        end,
+        parser = function(output, bufnr) return parse_generic(output, bufnr, 'selene') end,
     },
     eslint_d = {
+        json = true,
         cmd = 'eslint_d',
         args = function(_, filepath)
             return { '-f', 'json', '--stdin', '--stdin-filename', filepath }
@@ -686,6 +350,7 @@ Linting.linter_configs = {
         parser = parse_eslint_json,
     },
     eslint = {
+        json = true,
         cmd = 'eslint',
         args = function(_, filepath)
             return { '-f', 'json', '--stdin', '--stdin-filename', filepath }
@@ -699,17 +364,25 @@ Linting.linter_configs = {
             return { 'lint', '--reporter=json', '--stdin-file-path', filepath }
         end,
         stdin = true,
-        parser = function(output, bufnr)
-            return parse_generic(output, bufnr, 'biome')
-        end,
+        parser = function(output, bufnr) return parse_generic(output, bufnr, 'biome') end,
     },
+    -- v2 flags; runs on the package and keeps only this file's issues (see `cwd` below)
     ['golangci-lint'] = {
         cmd = 'golangci-lint',
-        args = { 'run', '--print-issued-lines=false', '--out-format=line-number' },
+        args = {
+            'run',
+            '--output.text.path=stdout',
+            '--output.text.print-issued-lines=false',
+            '--output.text.colors=false',
+            '--show-stats=false',
+            '--path-mode=abs',
+        },
         stdin = false,
+        cwd = function(filepath) return vim.fs.root(filepath, 'go.mod') end,
         parser = parse_golangci_lint,
     },
     ruff = {
+        json = true,
         cmd = 'ruff',
         args = function(_, filepath)
             return {
@@ -729,9 +402,7 @@ Linting.linter_configs = {
             return { '--format=default', '--stdin-display-name', filepath, '-' }
         end,
         stdin = true,
-        parser = function(output, bufnr)
-            return parse_generic(output, bufnr, 'flake8')
-        end,
+        parser = function(output, bufnr) return parse_generic(output, bufnr, 'flake8') end,
     },
     mypy = {
         cmd = 'mypy',
@@ -744,6 +415,7 @@ Linting.linter_configs = {
         parser = function(output, bufnr) return parse_generic(output, bufnr, 'mypy') end,
     },
     shellcheck = {
+        json = true,
         cmd = 'shellcheck',
         args = { '-f', 'json', '-' },
         stdin = true,
@@ -756,42 +428,29 @@ Linting.linter_configs = {
         parser = parse_yamllint,
     },
     hadolint = {
+        json = true,
         cmd = 'hadolint',
         args = { '-f', 'json', '-' },
         stdin = true,
         parser = parse_hadolint_json,
     },
-    jsonlint = {
-        cmd = 'jsonlint',
-        args = { '--compact' },
-        stdin = true,
-        parser = function(output, bufnr)
-            return parse_generic(output, bufnr, 'jsonlint')
-        end,
-    },
     markdownlint = {
         cmd = 'markdownlint',
         args = { '--stdin' },
         stdin = true,
-        parser = function(output, bufnr)
-            return parse_generic(output, bufnr, 'markdownlint')
-        end,
+        parser = function(output, bufnr) return parse_generic(output, bufnr, 'markdownlint') end,
     },
     htmlhint = {
         cmd = 'htmlhint',
         args = { '--format=compact' },
         stdin = true,
-        parser = function(output, bufnr)
-            return parse_generic(output, bufnr, 'htmlhint')
-        end,
+        parser = function(output, bufnr) return parse_generic(output, bufnr, 'htmlhint') end,
     },
     stylelint = {
         cmd = 'stylelint',
         args = { '--formatter=compact', '--stdin' },
         stdin = true,
-        parser = function(output, bufnr)
-            return parse_generic(output, bufnr, 'stylelint')
-        end,
+        parser = function(output, bufnr) return parse_generic(output, bufnr, 'stylelint') end,
     },
 }
 
@@ -833,6 +492,8 @@ local function parse_linter_item(item)
             args = known_cfg.args or {},
             stdin = (known_cfg.stdin ~= nil) and known_cfg.stdin or false,
             parser = known_cfg.parser,
+            json = known_cfg.json,
+            cwd = known_cfg.cwd,
             available = vim.fn.executable(exe) == 1,
             active = true,
         }
@@ -855,10 +516,10 @@ end
 --- @param filetype_or_bufnr? string|number Filetype string or buffer number (defaults to current buffer).
 --- @param opts? table Options: { all = boolean }
 --- @return table[] Array of linters: { name = string, exe = string, available = boolean, active = boolean,
----   cmd = string, stdin = boolean }
+---   enabled = boolean, cmd = string, stdin = boolean }
 function Linting.list_linters(filetype_or_bufnr, opts)
     opts = opts or {}
-    local filetype, _ = resolve_target(filetype_or_bufnr)
+    local filetype, bufnr = Langs.resolve_target(filetype_or_bufnr)
     if not filetype or filetype == '' then return {} end
 
     local raw = Linting.linters_by_ft[filetype]
@@ -869,6 +530,8 @@ function Linting.list_linters(filetype_or_bufnr, opts)
 
     for _, item in ipairs(items) do
         local linter = parse_linter_item(item)
+        linter.enabled = Linting.is_enabled(linter.name, bufnr)
+        linter.active = linter.enabled
         if opts.all or linter.active then table.insert(result, linter) end
     end
 
@@ -879,9 +542,7 @@ end
 --- @param filetype string E.g. "lua", "go", "javascript"
 --- @param opts? table Options: { all = boolean }
 --- @return table[]
-function Linting.list_linters_for_ft(filetype, opts)
-    return Linting.list_linters(filetype, opts)
-end
+function Linting.list_linters_for_ft(filetype, opts) return Linting.list_linters(filetype, opts) end
 
 --- List all configured linters for a filetype or buffer.
 --- @param filetype_or_bufnr? string|number
@@ -935,12 +596,10 @@ function Linting.statusline(filetype_or_bufnr, opts)
     local icon = opts.icon or ''
     local indicator = (opts.indicator ~= false)
 
-    local filetype, bufnr = resolve_target(filetype_or_bufnr)
-    if not filetype or filetype == '' then
-        return show_empty and 'no linters' or ''
-    end
+    local filetype, bufnr = Langs.resolve_target(filetype_or_bufnr)
+    if not filetype or filetype == '' then return show_empty and 'no linters' or '' end
 
-    local linters = Linting.list_linters(filetype)
+    local linters = Linting.list_linters(bufnr or filetype)
     if #linters == 0 then return show_empty and 'no linters' or '' end
 
     local names = {}
@@ -968,7 +627,7 @@ Linting.linter_status = Linting.statusline
 --- @param filetype_or_bufnr? string|number
 --- @return table { names: string[], total: number, available: number, running: boolean, text: string }
 function Linting.get_status(filetype_or_bufnr)
-    local _, bufnr = resolve_target(filetype_or_bufnr)
+    local _, bufnr = Langs.resolve_target(filetype_or_bufnr)
     local all = Linting.list_linters(filetype_or_bufnr)
     local available = {}
     local is_running = false
@@ -997,8 +656,7 @@ function Linting.clear(bufnr)
     if bufnr == nil or bufnr == 0 then bufnr = vim.api.nvim_get_current_buf() end
     if not vim.api.nvim_buf_is_valid(bufnr) then return end
 
-    local ft = vim.bo[bufnr].filetype
-    local all = Linting.list_linters(ft)
+    local all = Linting.list_linters(bufnr, { all = true })
     for _, l in ipairs(all) do
         local ns = vim.api.nvim_create_namespace('user_lint_' .. l.name)
         vim.diagnostic.reset(ns, bufnr)
@@ -1026,7 +684,7 @@ function Linting.lint(bufnr, opts)
     local filepath = vim.api.nvim_buf_get_name(bufnr)
     local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
     local content = table.concat(lines, '\n')
-    local cwd = (filepath ~= '') and vim.fs.dirname(filepath) or vim.fn.getcwd()
+    local default_cwd = (filepath ~= '') and vim.fs.dirname(filepath) or vim.fn.getcwd()
 
     for _, linter in ipairs(linters) do
         local job_key = bufnr .. ':' .. linter.name
@@ -1038,10 +696,7 @@ function Linting.lint(bufnr, opts)
         end
 
         -- If linter cannot operate on stdin and buffer has no saved path on disk, skip
-        if
-            not linter.stdin
-            and (filepath == '' or vim.fn.filereadable(filepath) == 0)
-        then
+        if not linter.stdin and (filepath == '' or vim.fn.filereadable(filepath) == 0) then
             goto continue
         end
 
@@ -1067,16 +722,21 @@ function Linting.lint(bufnr, opts)
         local ns = vim.api.nvim_create_namespace('user_lint_' .. linter.name)
 
         local job
+        local cwd = linter.cwd and linter.cwd(filepath) or default_cwd
         job = vim.system(cmd, {
             stdin = linter.stdin and content or nil,
             text = true,
             cwd = cwd,
         }, function(obj)
             vim.schedule(function()
+                -- A newer run replaced (and killed) this one: leave its results alone
+                if running_jobs[job_key] ~= job then return end
                 running_jobs[job_key] = nil
-                if not vim.api.nvim_buf_is_valid(bufnr) then return end
+                if obj.signal ~= 0 or not vim.api.nvim_buf_is_valid(bufnr) then return end
 
-                local output = (obj.stdout or '') .. '\n' .. (obj.stderr or '')
+                -- JSON reporters break if stderr noise is mixed into the document
+                local output = linter.json and (obj.stdout or '')
+                    or ((obj.stdout or '') .. '\n' .. (obj.stderr or ''))
                 local diagnostics = {}
                 if linter.parser then
                     local ok, res = pcall(linter.parser, output, bufnr)
@@ -1097,12 +757,34 @@ function Linting.lint(bufnr, opts)
     end
 end
 
+--- Enable/disable a linter for the session, globally or for one buffer.
+--- Disabling clears its diagnostics; enabling re-lints the affected buffers.
+--- @param name string
+--- @param enabled boolean
+--- @param bufnr? integer Buffer to override; nil applies globally
+function Linting.set_enabled(name, enabled, bufnr)
+    linter_toggles.set_enabled(name, enabled, bufnr)
+    local ns = vim.api.nvim_create_namespace('user_lint_' .. name)
+    local bufs = bufnr and { bufnr } or vim.api.nvim_list_bufs()
+    for _, b in ipairs(bufs) do
+        if vim.api.nvim_buf_is_loaded(b) then
+            if enabled then
+                Linting.lint(b)
+            else
+                local job = running_jobs[b .. ':' .. name]
+                if job then pcall(function() job:kill(9) end) end
+                running_jobs[b .. ':' .. name] = nil
+                vim.diagnostic.reset(ns, b)
+            end
+        end
+    end
+end
+
 -- ============================================================================
 -- AUTOCOMMANDS & COMMANDS
 -- ============================================================================
 
-local lint_augroup =
-    vim.api.nvim_create_augroup('UserConfigLinting', { clear = true })
+local lint_augroup = vim.api.nvim_create_augroup('UserConfigLinting', { clear = true })
 vim.api.nvim_create_autocmd({ 'BufWritePost', 'BufReadPost' }, {
     group = lint_augroup,
     callback = function(args) Linting.lint(args.buf) end,
@@ -1111,7 +793,7 @@ vim.api.nvim_create_autocmd({ 'BufWritePost', 'BufReadPost' }, {
 -- User commands
 vim.api.nvim_create_user_command('Linters', function(cmd_opts)
     local target = (cmd_opts.args and cmd_opts.args ~= '') and cmd_opts.args or 0
-    local ft = resolve_target(target)
+    local ft = Langs.resolve_target(target)
     local all_linters = Linting.list_linters(target, { all = true })
 
     if #all_linters == 0 then
@@ -1127,10 +809,7 @@ vim.api.nvim_create_user_command('Linters', function(cmd_opts)
         local status = l.available and 'available' or 'unavailable (not in PATH)'
         local exe_info = l.exe and string.format(' [%s]', l.exe) or ''
         local mode = l.stdin and 'stdin' or 'file'
-        table.insert(
-            lines,
-            string.format('  • %s%s (%s) - %s', l.name, exe_info, mode, status)
-        )
+        table.insert(lines, string.format('  • %s%s (%s) - %s', l.name, exe_info, mode, status))
     end
     vim.notify(table.concat(lines, '\n'), vim.log.levels.INFO)
 end, {
@@ -1152,186 +831,3 @@ vim.api.nvim_create_user_command(
 )
 
 Config.linting = Linting
-
--- ============================================================================
--- LSP CONFIGURATION
--- ============================================================================
-
-local lsp_augroup = vim.api.nvim_create_augroup('UserConfigLSP', {})
-
-local diagnostic_opts = {
-    -- Show signs on top of any other sign, with icons per severity
-    signs = {
-        priority = 9999,
-        severity = { min = 'HINT', max = 'ERROR' },
-        text = {
-            [vim.diagnostic.severity.ERROR] = '\u{f06a} ',
-            [vim.diagnostic.severity.WARN] = '\u{f071} ',
-            [vim.diagnostic.severity.HINT] = '\u{f0eb} ',
-            [vim.diagnostic.severity.INFO] = '\u{f05a} ',
-        },
-    },
-    -- Show all diagnostics as underline (for their messages type `<Leader>xd`)
-    underline = { severity = { min = 'HINT', max = 'ERROR' } },
-    -- Show more details immediately for errors on the current line
-    virtual_lines = false,
-    virtual_text = {
-        prefix = '●',
-        spacing = 4,
-        current_line = true,
-        severity = { min = 'ERROR', max = 'ERROR' },
-    },
-    update_in_insert = false,
-    severity_sort = true,
-    float = { source = 'if_many' },
-}
-
--- Use `later()` to avoid sourcing `vim.diagnostic` on startup
-Config.later(function() vim.diagnostic.config(diagnostic_opts) end)
--- LSP diagnostic keymaps (always available). `[d`/`]d` (mini.bracketed) jump
-vim.keymap.set('n', '<leader>xx', function()
-    vim.diagnostic.setqflist()
-    vim.cmd('copen')
-end, { desc = 'Diagnostics to quickfix' })
-vim.keymap.set(
-    'n',
-    '<leader>xl',
-    vim.diagnostic.setloclist,
-    { desc = 'Diagnostics to location list' }
-)
-vim.keymap.set(
-    'n',
-    '<leader>xd',
-    vim.diagnostic.open_float,
-    { desc = 'Line diagnostics' }
-)
-vim.keymap.set(
-    'n',
-    '<leader>xp',
-    '<Cmd>Pick diagnostic scope="current"<CR>',
-    { desc = 'Pick diagnostics (buffer)' }
-)
-vim.keymap.set(
-    'n',
-    '<leader>xP',
-    '<Cmd>Pick diagnostic scope="all"<CR>',
-    { desc = 'Pick diagnostics (all)' }
-)
-
--- LSP settings
-local function setup_lsp()
-    -- LSP keymaps (set when LSP attaches)
-    vim.api.nvim_create_autocmd('LspAttach', {
-        group = lsp_augroup,
-        callback = function(ev)
-            local map = function(keys, func, desc)
-                vim.keymap.set(
-                    'n',
-                    keys,
-                    func,
-                    { buffer = ev.buf, desc = 'LSP: ' .. desc }
-                )
-            end
-
-            -- `K` (hover) is a Neovim default. `gr`/`gi`
-            -- stay free for 'mini.operators' replace and built-in `gi`.
-            map('gD', vim.lsp.buf.declaration, 'Goto declaration')
-            map('gd', vim.lsp.buf.definition, 'Goto definition')
-            map(
-                '<leader>lv',
-                '<cmd>vsplit | lua vim.lsp.buf.definition()<cr>',
-                'Goto definition in vertical split'
-            )
-            map(
-                '<leader>li',
-                '<Cmd>Pick lsp scope="implementation"<CR>',
-                'Implementation'
-            )
-            map(
-                '<leader>lt',
-                '<Cmd>Pick lsp scope="type_definition"<CR>',
-                'Type definition'
-            )
-            map('<leader>lR', '<Cmd>Pick lsp scope="references"<CR>', 'References')
-            map(
-                '<leader>ls',
-                '<Cmd>Pick lsp scope="document_symbol"<CR>',
-                'Document symbols'
-            )
-            map(
-                '<leader>lS',
-                '<Cmd>Pick lsp scope="workspace_symbol_live"<CR>',
-                'Workspace symbols'
-            )
-            map('<leader>lr', vim.lsp.buf.rename, 'Rename all references')
-            map(
-                '<leader>lf',
-                function() Formatting.format(ev.buf) end,
-                'Format buffer'
-            )
-            map('<leader>ll', function() Linting.lint(ev.buf) end, 'Lint buffer')
-            vim.keymap.set({ 'n', 'x' }, '<leader>la', function()
-                local ok, ap = pcall(require, 'actions-preview')
-                if ok then
-                    ap.code_actions()
-                else
-                    vim.lsp.buf.code_action()
-                end
-            end, { buffer = ev.buf, desc = 'LSP: Code action (preview)' })
-
-            -- Completion is provided by 'blink.cmp', so built-in LSP completion stays off
-            local client = assert(vim.lsp.get_client_by_id(ev.data.client_id))
-
-            if
-                client:supports_method(
-                    vim.lsp.protocol.Methods.textDocument_documentHighlight
-                )
-            then
-                local highlight_augroup =
-                    vim.api.nvim_create_augroup('lsp-highlight', { clear = false })
-
-                -- When cursor stops moving: Highlights all instances of the symbol under the cursor
-                -- When cursor moves: Clears the highlighting
-                vim.api.nvim_create_autocmd({ 'CursorHold', 'CursorHoldI' }, {
-                    buffer = ev.buf,
-                    group = highlight_augroup,
-                    callback = vim.lsp.buf.document_highlight,
-                })
-                vim.api.nvim_create_autocmd({ 'CursorMoved', 'CursorMovedI' }, {
-                    buffer = ev.buf,
-                    group = highlight_augroup,
-                    callback = vim.lsp.buf.clear_references,
-                })
-
-                -- When LSP detaches: Clears the highlighting
-                vim.api.nvim_create_autocmd('LspDetach', {
-                    group = vim.api.nvim_create_augroup(
-                        'lsp-detach',
-                        { clear = true }
-                    ),
-                    callback = function(ev2)
-                        vim.lsp.buf.clear_references()
-                        vim.api.nvim_clear_autocmds({
-                            group = 'lsp-highlight',
-                            buffer = ev2.buf,
-                        })
-                    end,
-                })
-            end
-        end,
-    })
-end
-
-vim.lsp.enable({
-    'lua_ls',
-    'vtsls',
-    'html',
-    'cssls',
-    'tailwindcss',
-    'gopls',
-    'ts_ls',
-    'tsgo',
-})
-
-Config.now_if_args(setup_lsp)
--- stylua: ignore end

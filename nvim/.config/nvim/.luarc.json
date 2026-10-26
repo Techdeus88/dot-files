@@ -7,5 +7,5 @@
     "$VIMRUNTIME",
     "~/.local/share/nvim/site/pack/core/opt"
   ],
-  "diagnostics.disable": ["missing-parameters", "missing-fields"]
+  "diagnostics.disable": ["missing-parameter", "missing-fields"]
 }
