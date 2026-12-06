@@ -1,8 +1,25 @@
 {
-  "theme": "light-ansi",
-  "switchModelsOnFlag": false,
   "statusLine": {
     "type": "command",
     "command": "starship statusline claude-code"
+  },
+  "enabledPlugins": {
+    "lua-lsp@claude-plugins-official": true
+  },
+  "theme": "light-ansi",
+  "switchModelsOnFlag": false,
+  "model": "sonnet",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh -c 'rex __internal session-start --agent claude --feature-session-naming=false 2>/dev/null || true'",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
   }
 }
