@@ -1,48 +1,24 @@
---- ---------------------------------------------------
---- Techdeus config using Packman
--- ---------------------------------------------------
-_G.Config = {}
--- Helpers plugin configs use (Config.new_autocmd, Config.icons, ...): before
--- setup(), since eager plugins and their dependencies load inside it
-
-vim.loader.enable() -- byte-compile cache, covers every plugin's Lua modules
-
--- Message targets by kind (`:h ui-messages`); omitted kinds use `default`.
--- `msg` rather than `cmd` because tiny-cmdline sets 'cmdheight' to 0.
-vim.o.messagesopt = 'hit-enter,history:500,progress:c,timeout:5000'
-require('vim._core.ui2').enable({
-    enable = true,
-    msg = {
-        targets = {
-            default = 'msg',
-            list_cmd = 'pager',
-            lua_error = 'pager',
-            rpc_error = 'pager',
-            shell_err = 'pager',
-            shell_out = 'pager',
-            verbose = 'pager',
-        },
-        dialog = { height = 0.3 },
-        msg = { height = 0.3 },
-        pager = { height = 0.3 },
-    },
-})
--- Drop the native write message (a `progress` msg with id `nvim.bufwrite "<file>"`,
--- which 'shortmess' W no longer hides); the BufWritePost autocmd echoes its own
-local ui2_msgs = require('vim._core.ui2.messages')
-local ui2_msg_show = ui2_msgs.msg_show
-ui2_msgs.msg_show = function(kind, content, replace_last, history, append, id, trigger)
-    if type(id) == 'string' and id:find('^nvim%.bufwrite') then return end
-    return ui2_msg_show(kind, content, replace_last, history, append, id, trigger)
+vim.g.start = vim.uv.hrtime()
+if vim.fn.has("nvim-0.12") == 1 then
+	vim.loader.enable() -- Enable Neovim's built-in bytecode cache
+	if vim.env.PROF or vim.env.NVIM_PROFILE == "1" then
+		vim.cmd.packadd("snacks.nvim")
+		local Snacks = require("snacks")
+		_G.dd = function(...)
+			Snacks.debug.inspect(...)
+		end
+		_G.bt = function()
+			Snacks.debug.backtrace()
+		end
+		---@diagnostic disable-next-line: duplicate-set-field
+		vim._print = function(_, ...)
+			_G.dd(...)
+		end
+		Snacks.profiler.startup({
+			ui = { event = "UIEnter" }, -- stop after this event
+		})
+	end
+	require("core") -- Start your engines...Go!
+else
+	print("TECHDEUS IDE requires Neovim >= 0.12 (vim.pack)")
 end
-
------------------ Install the plugin manager ----------------
-vim.pack.add({ 'https://github.com/techdeus88/packman' }, { confirm = false })
-require('packman').setup({
-    install = { colorscheme = { 'gore', 'techbase', 'interlinked' } },
-    stats = { history = 1000 },
-    mapleader = ' ',
-    maplocalleader = ';',
-    -- ui = { icons = 'packman' },
-})
--- End-of-file --

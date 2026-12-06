@@ -87,7 +87,9 @@ return {
 
         local java_21_home = vim.fn.system('mise where java@zulu-21'):gsub('%s+', '')
         local env = config.cmd_env or {}
-        env.JAVA_HOME = java_21_home
+        if vim.v.shell_error == 0 and java_21_home ~= '' then
+            env.JAVA_HOME = java_21_home
+        end
 
         return vim.lsp.rpc.start(config_cmd, dispatchers, {
             cwd = config.cmd_cwd,

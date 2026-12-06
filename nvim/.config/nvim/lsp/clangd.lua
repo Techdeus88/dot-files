@@ -1,20 +1,26 @@
--- see $clangd -h, https://clangd.llvm.org/installation
+--- @type vim.lsp.Config
 return {
-    cmd = {
-        'clangd',
-        '-j=6',
-        '--all-scopes-completion',
-        '--background-index', -- should include a compile_commands.json or .txt
-        '--clang-tidy',
-        '--cross-file-rename',
-        '--completion-style=detailed',
-        '--fallback-style=Microsoft',
-        '--function-arg-placeholders',
-        '--header-insertion-decorators',
-        '--header-insertion=never',
-        '--limit-results=10',
-        '--pch-storage=memory',
-        '--query-driver=/usr/include/*',
-        '--suggest-missing-includes',
+    cmd = { "clangd", "--background-index", "--clang-tidy" },
+    filetypes = { "c", "cpp", "objc", "objcpp", "cuda", "proto" },
+    root_dir = function(bufnr, done)
+        local fname = vim.api.nvim_buf_get_name(bufnr)
+        local root = vim.fs.root(fname, {
+            ".clangd",
+            "compile_commands.json",
+            "compile_flags.txt",
+            ".git",
+        })
+        if root then return done(root) end
+    end,
+    settings = {
+        clangd = {
+            InlayHints = {
+                Designators = true,
+                Enabled = true,
+                ParameterNames = true,
+                DeducedTypes = true,
+            },
+            fallbackStyle = "llvm",
+        },
     },
 }

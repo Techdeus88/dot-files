@@ -15,8 +15,14 @@
 -- This is also a good place to set buffer-local 'mini.nvim' variables.
 -- See `:h mini.nvim-buffer-local-config` and `:h mini.nvim-disabling-recipes`.
 
--- Enable spelling and wrap for window
-vim.cmd('setlocal spell wrap')
+vim.cmd('setlocal wrap')
+-- Loading the dictionary takes 20 ms, so spelling waits until the file is on screen
+local buf = vim.api.nvim_get_current_buf()
+Config.later(function()
+    for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+        vim.wo[win][0].spell = true
+    end
+end)
 vim.opt_local.conceallevel = 2
 
 -- Set markdown-specific surrounding in 'mini.surround'
