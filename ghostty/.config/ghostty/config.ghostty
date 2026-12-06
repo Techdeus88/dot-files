@@ -1,0 +1,66 @@
+font-family = "MesloLGL Nerd Font Mono"
+font-size = 13
+# theme = techbase
+
+palette = 0=#191d23
+palette = 1=#f71735
+palette = 2=#74baa8
+palette = 3=#e9b872
+palette = 4=#a9b9ef
+palette = 5=#bcb6ec
+palette = 6=#1a8c9b
+palette = 7=#ccd5e5
+palette = 8=#474b65
+palette = 9=#ffc0c5
+palette = 10=#0ec256
+palette = 11=#ffa630
+palette = 12=#6a8be3
+palette = 13=#d6ddea
+palette = 14=#5dcd9a
+palette = 15=#d6ddea
+
+background = #191d23
+foreground = #ccd5e5
+cursor-color = #5dcd9a
+cursor-text = #ccd5e5
+selection-background = #1f242d
+selection-foreground = #ccd5e5
+window-padding-x = 12
+window-padding-y = 8
+window-padding-balance = true
+window-padding-color = extend
+
+# Pass cmd to neovim
+keybind = cmd+shift+enter=csi:13;10u
+# Outside Neovim.
+# Move
+keybind = performable:ctrl+h=goto_split:left
+keybind = performable:ctrl+j=goto_split:down
+keybind = performable:ctrl+k=goto_split:up
+keybind = performable:ctrl+l=goto_split:right
+
+# Resize
+keybind = performable:alt+h=resize_split:left,30
+keybind = performable:alt+j=resize_split:down,30
+keybind = performable:alt+k=resize_split:up,30
+keybind = performable:alt+l=resize_split:right,30
+
+# Inside Neovim.
+keybind = nvim/
+# Move
+keybind = nvim/ctrl+h=text:\x08
+keybind = nvim/ctrl+j=text:\x0a
+keybind = nvim/ctrl+k=text:\x0b
+keybind = nvim/ctrl+l=text:\x0c
+
+# Resize
+keybind = nvim/alt+h=esc:h
+keybind = nvim/alt+j=esc:j
+keybind = nvim/alt+k=esc:k
+keybind = nvim/alt+l=esc:l
+
+macos-window-buttons = hidden 
+window-padding-color = background
+mouse-hide-while-typing = true
+macos-option-as-alt = true
+

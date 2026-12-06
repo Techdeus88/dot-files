@@ -48,3 +48,5 @@ export STARSHIP_CONFIG="$ZDOTDIR/starship.toml"
 # export LDFLAGS="-L/opt/homebrew/opt/llvm/lib"
 # export CPPFLAGS="-I/opt/homebrew/opt/llvm/include"
 # export CMAKE_PREFIX_PATH="/opt/homebrew/opt/llvm"
+
+. "/Users/techdeus/Library/Application Support/bob/env/env.sh"

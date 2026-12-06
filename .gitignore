@@ -3,3 +3,5 @@
 !agents/**/.claude/settings.json
 *.env
 .env
+Session.vim
+!agents/**

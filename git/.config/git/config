@@ -1,6 +1,6 @@
 [user]
 	name = techdeus88
-  email = techdeusms@gmail.com
+    email = techdeusms@gmail.com
 	signingkey = ~/.ssh/id_ed25519.pub
 [url "ssh://git@github.com/"]
   insteadOf = https://github.com/
@@ -12,6 +12,7 @@
 	gpgsign = true
 [core]
 	editor = nvim
+	pager = less -FR
 [init]
   defaultBranch = main
 [pull]

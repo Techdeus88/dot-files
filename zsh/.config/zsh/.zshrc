@@ -11,7 +11,7 @@
 #   Navigation:     zoxide, fzf, fd
 #   CLI tools:      eza, bat, nvim, ripgrep
 #   Node:           nvm
-
+export DYLD_LIBRARY_PATH="$(brew --prefix)/lib:$DYLD_LIBRARY_PATH"
 # GPG needs the terminal; only meaningful in interactive shells
 export GPG_TTY=$TTY
 
@@ -36,6 +36,7 @@ source /opt/homebrew/opt/zinit/zinit.zsh
 zinit light zsh-users/zsh-completions
 
 zstyle ':completion:*' cache-path "$ZSH_CACHE_DIR/zcompcache"
+fpath+=~/.zfunc
 autoload -Uz compinit
 compinit -d "$ZSH_CACHE_DIR/zcompdump"
 zinit cdreplay -q
@@ -255,3 +256,4 @@ alias ns="nvim-s"
 zle -N zle-line-finish _starship_transient_prompt
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd _starship_restore_prompt
+[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion

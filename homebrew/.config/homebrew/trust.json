@@ -4,12 +4,13 @@
     "https://github.com/austinliuigi/brew-neovim-nightly.git"
   ],
   "trustedcasks": [
-    "jandedobbeleer/oh-my-posh/oh-my-posh",
-    "nikitabobko/tap/aerospace"
+    "nikitabobko/tap/aerospace",
+    "rajivm1991/droiddock/droiddock"
   ],
   "trustedformulae": [
     "anomalyco/tap/opencode-v2",
     "felixkratz/formulae/borders",
-    "jandedobbeleer/oh-my-posh/oh-my-posh"
+    "mhersson/formulas/mpls",
+    "thezoraiz/ascii-image-converter/ascii-image-converter"
   ]
 }
