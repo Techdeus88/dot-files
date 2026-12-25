@@ -4,11 +4,20 @@
 local api, fn, bo = vim.api, vim.fn, vim.bo
 local get_opt = api.nvim_get_option_value
 
+local Formatting = require("core.langs.20_formatters")
+local Linting = require("core.langs.30_linters")
+
 local PAD = " "
 local SEP = "%="
 -- Cursor position, top to bottom of the buffer; standard block elements only
 local CURSOR_GLYPHS = { "▔", "▀", "█", "▄", "▁" }
 local git_popup_win
+
+-- Statusline text is a format string: a literal `%` must be doubled, or a file
+-- named `%{expr}` would have its expression evaluated on every redraw
+local function sl_escape(s)
+	return (s:gsub("%%", "%%%%"))
+end
 
 local ORDER = {
 	"pad",
@@ -31,15 +40,15 @@ local ORDER = {
 	"pad",
 }
 
-local icons = Config.icons
+local icons = require("configs.icons")
 local ICON = {
-	branch = { "DiagnosticOk", icons.branch },
-	fileinfo = { "Keyword", icons.document },
-	nomodifiable = { "DiagnosticWarn", icons.bullet },
-	modified = { "DiagnosticError", icons.bullet },
-	readonly = { "DiagnosticWarn", icons.lock },
-	error = { "DiagnosticError", icons.error },
-	warn = { "DiagnosticWarn", icons.warning },
+	branch = { "DiagnosticOk", icons.main.branch },
+	fileinfo = { "Keyword", icons.main.document },
+	nomodifiable = { "DiagnosticWarn", icons.main.bullet },
+	modified = { "DiagnosticError", icons.main.bullet },
+	readonly = { "DiagnosticWarn", icons.main.lock },
+	error = { "DiagnosticError", icons.main.error },
+	warn = { "DiagnosticWarn", icons.main.warning },
 }
 
 for k, v in pairs(ICON) do
@@ -145,8 +154,11 @@ local SPINNER =
 local lsp_state = { busy = {}, frame = 1 }
 
 local function lsp_any_busy()
-	for _, tokens in pairs(lsp_state.busy) do
-		if next(tokens) then
+	for id, tokens in pairs(lsp_state.busy) do
+		if not vim.lsp.get_client_by_id(id) then
+			-- Exited with work in flight: its "end" will never come
+			lsp_state.busy[id] = nil
+		elseif next(tokens) then
 			return true
 		end
 	end
@@ -155,7 +167,7 @@ end
 
 -- Formatters and linters load after the statusline, so look them up lazily
 local function tools_busy()
-	local fmt, lint = Config.formatting, Config.linting
+	local fmt, lint = Formatting, Linting
 	return (fmt and fmt.any_running and fmt.any_running())
 		or (lint and lint.any_running and lint.any_running())
 		or false
@@ -210,7 +222,7 @@ api.nvim_create_autocmd("User", {
 -- Icons appear once the plugins behind them have loaded
 api.nvim_create_autocmd("User", {
 	group = statusline_group,
-	pattern = "CinchLater",
+	pattern = "PepLater",
 	callback = function()
 		vim.cmd.redrawstatus()
 	end,
@@ -220,7 +232,18 @@ api.nvim_create_autocmd({ "LspAttach", "LspDetach" }, {
 	group = statusline_group,
 	callback = function(ev)
 		if ev.event == "LspDetach" then
-			lsp_state.busy[ev.data.client_id] = nil
+			-- The client may still be working for its other buffers; `ev.buf` is
+			-- only dropped from `attached_buffers` after this event
+			local id = ev.data.client_id
+			local client = vim.lsp.get_client_by_id(id)
+			local attached = client and client.attached_buffers or {}
+			local other = next(attached)
+			if other == ev.buf then
+				other = next(attached, other)
+			end
+			if not other then
+				lsp_state.busy[id] = nil
+			end
 		end
 		vim.schedule(vim.cmd.redrawstatus)
 	end,
@@ -233,21 +256,25 @@ api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "BufEnter" }, {
 		if not Config.nonprog_modes[bo[buf].filetype] then
 			return
 		end
+		-- One timer per buffer, restarted on each edit
 		local timer = wc_state.timers[buf]
-		if timer then
-			timer:stop()
-			timer:close()
+		if not timer then
+			timer = assert(vim.uv.new_timer())
+			wc_state.timers[buf] = timer
 		end
-		wc_state.timers[buf] = vim.defer_fn(function()
-			wc_state.timers[buf] = nil
-			if not api.nvim_buf_is_valid(buf) then
-				return
-			end
-			wc_state.words[buf] = api.nvim_buf_call(buf, function()
-				return fn.wordcount().words
+		timer:start(
+			500,
+			0,
+			vim.schedule_wrap(function()
+				if not api.nvim_buf_is_loaded(buf) then
+					return
+				end
+				wc_state.words[buf] = api.nvim_buf_call(buf, function()
+					return fn.wordcount().words
+				end)
+				vim.cmd("redrawstatus")
 			end)
-			vim.cmd("redrawstatus")
-		end, 500)
+		)
 	end,
 })
 
@@ -269,7 +296,7 @@ vim.o.laststatus = LASTSTATUS
 
 -- Filetypes that get no statusline. Read on every check, so other files can add to it.
 Config.ui.statusline_ignore_ft = Config.ui.statusline_ignore_ft
-	or { "dashboard", "snacks_dashboard", "wrappack", "help" }
+	or { "dashboard", "pep", "snacks_dashboard", "wrappack", "help" }
 
 local function sl_ignored(buf)
 	return vim.tbl_contains(Config.ui.statusline_ignore_ft, bo[buf].filetype)
@@ -282,6 +309,8 @@ local function sl_update()
 	if api.nvim_win_get_config(0).relative ~= "" then
 		return
 	end
+	-- The window sl_render keeps describing while a float has focus
+	Config.sl_win = api.nvim_get_current_win()
 	vim.o.laststatus = sl_ignored(api.nvim_get_current_buf()) and 0
 		or LASTSTATUS
 end
@@ -394,7 +423,7 @@ local function esc_str(str)
 end
 
 local function file_icon(fname, buf)
-	-- package.loaded, not require(): cinch would load the plugin before the first draw
+	-- package.loaded, not require(): pep would load the plugin before the first draw
 	local real_icons = package.loaded["real-icons"]
 	if not real_icons then
 		return ""
@@ -444,12 +473,12 @@ local function git_widget(root)
 
 	local status
 	if state.oid == "(initial)" then
-		status = (state.head or "") .. " [UNBORN]"
+		status = sl_escape(state.head or "") .. " [UNBORN]"
 	elseif state.head == "(detached)" then
 		status =
 			string.format("%s [DETACHED HEAD]", (state.oid or ""):sub(1, 7))
 	else
-		status = (state.head or "") .. " " .. git_divergence(state)
+		status = sl_escape(state.head or "") .. " " .. git_divergence(state)
 	end
 
 	return table.concat({
@@ -490,7 +519,7 @@ local function project_widget(root, fname)
 		project_path = vim.fs.basename(root)
 	end
 
-	return table.concat({ " ", icon, project_path, " ›" })
+	return table.concat({ " ", icon, sl_escape(project_path), " ›" })
 end
 
 local function path_widget(root, fname, buf)
@@ -500,7 +529,7 @@ local function path_widget(root, fname, buf)
 		file_name = "[No Name]"
 	end
 
-	local pretty_fname = file_icon(fname, buf) .. file_name
+	local pretty_fname = file_icon(fname, buf) .. sl_escape(file_name)
 	if bo[buf].buftype == "help" then
 		return pretty_fname
 	end
@@ -508,7 +537,7 @@ local function path_widget(root, fname, buf)
 	if root then
 		local dir_path = fn.fnamemodify(fname, ":h") .. "/"
 		dir_path = dir_path:gsub("^" .. esc_str(root) .. "/", "")
-		return dir_path .. " " .. pretty_fname
+		return sl_escape(dir_path) .. " " .. pretty_fname
 	end
 
 	return pretty_fname
@@ -580,18 +609,12 @@ function Config.sl_diag_for(buf)
 	return diagnostics_widget(buf)
 end
 local function pomo_widget()
-	if not package.loaded["pomodoro"] then
-		return " "
-	end
-	return require("pomodoro.statusline").component()
+	return package.loaded["pomodoro"]
+			and require("pomodoro.statusline").component()
+		or " "
 end
 
 -- lsp status & search count (centered) -----------------------------------
--- Statusline text is a format string: a literal `%` must be doubled
-local function sl_escape(s)
-	return (s:gsub("%%", "%%%%"))
-end
-
 -- Like lualine's lsp_status: a gear, then each attached client followed by a
 -- spinner while it reports progress and a check once it's idle
 local LSP_IGNORE = {}
@@ -618,7 +641,7 @@ local function lsp_widget(buf)
 	if #names == 0 then
 		return ""
 	end
-	return Config.hl_str("StatuslineLspIcon", icons.lsp)
+	return Config.hl_str("StatuslineLspIcon", icons.main.lsp)
 		.. " "
 		.. table.concat(names, " ")
 end
@@ -657,7 +680,7 @@ local function tools_widget(icon_hl, name_hl, icon, tools)
 end
 
 local function formatter_widget(buf)
-	local fmt = Config.formatting
+	local fmt = Formatting
 	if not fmt or bo[buf].buftype ~= "" then
 		return ""
 	end
@@ -672,13 +695,13 @@ local function formatter_widget(buf)
 	return tools_widget(
 		"StatuslineFormatterIcon",
 		"StatuslineFormatterName",
-		icons.formatter,
+		icons.main.formatter,
 		tools
 	)
 end
 
 local function linter_widget(buf)
-	local lint = Config.linting
+	local lint = Linting
 	if not lint or bo[buf].buftype ~= "" then
 		return ""
 	end
@@ -694,9 +717,52 @@ local function linter_widget(buf)
 	return tools_widget(
 		"StatuslineLinterIcon",
 		"StatuslineLinterName",
-		icons.linter,
+		icons.main.linter,
 		tools
 	)
+end
+
+-- `searchcount()` can scan the whole buffer (10ms+ in a big file with few matches),
+-- so it runs once the cursor has been still for a moment, never during a redraw
+---@type { key: string?, scope: string?, result: table?, timer: uv.uv_timer_t? }
+local search_state = {}
+
+-- `scope` is the buffer and pattern a count belongs to; `key` adds everything else
+-- that can change it
+---@return string key
+---@return string scope
+local function search_key()
+	local buf = api.nvim_get_current_buf()
+	local pos = api.nvim_win_get_cursor(0)
+	local scope = buf .. ":" .. fn.getreg("/")
+	local key = table.concat(
+		{ api.nvim_buf_get_changedtick(buf), pos[1], pos[2], scope },
+		":"
+	)
+	return key, scope
+end
+
+local function search_count()
+	local key, scope = search_key()
+	if key ~= search_state.key then
+		search_state.timer = search_state.timer or assert(vim.uv.new_timer())
+		search_state.timer:start(
+			50,
+			0,
+			vim.schedule_wrap(function()
+				if vim.v.hlsearch == 0 then
+					return
+				end
+				search_state.key, search_state.scope = search_key()
+				local ok, result =
+					pcall(fn.searchcount, { maxcount = 999, timeout = 50 })
+				search_state.result = ok and result or nil
+				vim.cmd.redrawstatus()
+			end)
+		)
+	end
+	-- Until then the last count stands, unless it was for another search
+	return search_state.scope == scope and search_state.result or nil
 end
 
 -- Like lualine's searchcount: `/pattern [current/total]`, only while matches are highlighted
@@ -704,8 +770,8 @@ local function search_widget(win)
 	if vim.v.hlsearch == 0 or win ~= api.nvim_get_current_win() then
 		return ""
 	end
-	local ok, result = pcall(fn.searchcount, { maxcount = 999, timeout = 10 })
-	if not ok or next(result) == nil or result.current == 0 then
+	local result = search_count()
+	if not result or next(result) == nil or result.current == 0 then
 		return ""
 	end
 	local total = result.incomplete == 2 and (">" .. result.maxcount)
@@ -728,7 +794,9 @@ end
 -- cursor position ---------------------------------------------
 local function cursor_widget(win)
 	local cur = api.nvim_win_get_cursor(win)[1]
-	local total = api.nvim_buf_line_count(api.nvim_win_get_buf(win))
+	-- An unloaded buffer has 0 lines, and 0/0 is a NaN that no clamp catches
+	local total =
+		math.max(1, api.nvim_buf_line_count(api.nvim_win_get_buf(win)))
 	-- Clamped: the cursor can briefly sit past the end of a buffer that was just shortened
 	local idx = math.max(
 		1,
@@ -742,6 +810,7 @@ end
 
 function Config.sl_render()
 	local funcs = require("configs.funcs")
+
 	-- With a float focused (picker, notification, zen), keep describing the window you came from
 	local win = vim.g.statusline_winid
 	if

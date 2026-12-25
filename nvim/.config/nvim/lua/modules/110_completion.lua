@@ -1,22 +1,54 @@
 return {
-	group = "completion",
-	order = 100,
 	{ -- blink.cmp (+ mini.snippets, friendly-snippets)
 		"saghen/blink.cmp",
-		version = vim.version.range("1.x"),
+		-- version = vim.version.range("1.x"),
+		version = "main",
 		deps = {
+			"Kaiser-Yang/blink-cmp-avante", -- autocompletion for blink.cmp
 			"saghen/blink.lib",
 			"rafamadriz/friendly-snippets",
 			"moyiz/blink-emoji.nvim",
 		},
 		event = { "InsertEnter" },
-		-- build = function(_, done)
-		--     require('blink.cmp')
-		--         :build()
-		--         :map(function() done(true) end)
-		--         :catch(function(err) done(false, tostring(err)) end)
-		-- end,
-		---@param opts blink.cmp.Config
+		build = function()
+			-- Build the rust fuzzy matcher (`cargo build --release`) without blocking.
+			-- Rebuild any time with `:BlinkCmp build` (log: `:BlinkCmp build-log`).
+			local async = vim.async
+			return async.run(function()
+				-- blink returns its own Task type, so adapt it to a callback and
+				-- suspend this vim.async task until cargo finishes.
+				local ok, err = async.await(function(done)
+					-- v2 (main): blink.cmp.build() -> blink.lib.Task (on_resolve/on_reject)
+					-- v1:        blink.cmp.fuzzy.build.build() -> blink.cmp.Task (on_completion/on_failure)
+					local cmp = require("blink.cmp")
+					local task = cmp.build and cmp.build()
+						or require("blink.cmp.fuzzy.build").build()
+					local on_ok = task.on_resolve or task.on_completion
+					local on_err = task.on_reject or task.on_failure
+					on_ok(task, function()
+						done(true)
+					end)
+					on_err(task, function(e)
+						done(false, e)
+					end)
+					task:on_cancel(function()
+						done(false, "cancelled")
+					end)
+					-- closed by vim.async if this task is cancelled mid-build
+					return {
+						close = function(_, on_closed)
+							task:cancel()
+							if on_closed then
+								on_closed()
+							end
+						end,
+					}
+				end)
+				if not ok then
+					error(("blink.cmp build failed: %s"):format(vim.inspect(err)), 0)
+				end
+			end)
+		end,
 		opts = function()
 			local function get_lsp_completion_context(completion)
 				local ok, source_name = pcall(function()
@@ -28,10 +60,7 @@ return {
 
 				if source_name == "vtsls" then
 					return completion.detail
-				elseif
-					source_name == "basedpyright"
-					and completion.labelDetails ~= nil
-				then
+				elseif source_name == "basedpyright" and completion.labelDetails ~= nil then
 					return completion.labelDetails.description
 				elseif source_name == "texlab" then
 					return completion.detail
@@ -59,7 +88,14 @@ return {
 			return {
 				signature = { enabled = true },
 				sources = {
-					default = { "lsp", "path", "snippets", "buffer", "emoji" },
+					default = {
+						"lsp",
+						"path",
+						"snippets",
+						"buffer",
+						"emoji",
+						"avante",
+					},
 					per_filetype = {
 						opencode_ask = { "lsp", "buffer" },
 						sql = { "dadbod", "snippets", "buffer" },
@@ -67,6 +103,11 @@ return {
 						plsql = { "dadbod", "snippets", "buffer" },
 					},
 					providers = {
+						avante = {
+							module = "blink-cmp-avante",
+							name = "Avante",
+							opts = {},
+						},
 						dadbod = {
 							name = "Dadbod",
 							module = "vim_dadbod_completion.blink",
@@ -204,9 +245,7 @@ return {
 											{
 												0,
 												#ctx.label,
-												group = ctx.deprecated
-														and "BlinkCmpLabelDeprecated"
-													or "BlinkCmpLabel",
+												group = ctx.deprecated and "BlinkCmpLabelDeprecated" or "BlinkCmpLabel",
 											},
 										}
 										if ctx.label_detail then
@@ -217,9 +256,7 @@ return {
 											})
 										end
 
-										for _, idx in
-											ipairs(ctx.label_matched_indices)
-										do
+										for _, idx in ipairs(ctx.label_matched_indices) do
 											table.insert(highlights, {
 												idx,
 												idx + 1,
@@ -232,9 +269,7 @@ return {
 								},
 								label_description = {
 									text = function(ctx)
-										return get_lsp_completion_context(
-											ctx.item
-										)
+										return get_lsp_completion_context(ctx.item)
 									end,
 									highlight = "BlinkCmpLabelDescription",
 								},
@@ -244,12 +279,32 @@ return {
 				},
 				appearance = {
 					nerd_font_variant = "normal",
-					kind_icons = Config.kind_icons_spaced,
+					kind_icons = require("configs.icons").kind_icons_spaced,
 					use_nvim_cmp_as_default = false,
 				},
 			}
 		end,
 		config = function(_, opts)
+			-- blink.cmp v2 dropped `blink.cmp.lib.async`, but blink-emoji.nvim still
+			-- requires it (only for `async.task.empty():map(...)`). Map it onto
+			-- v2's `blink.lib.task`; skipped on v1, where the real module exists.
+			if
+				#vim.api.nvim_get_runtime_file("lua/blink/cmp/lib/async.lua", false)
+					== 0
+				and not package.preload["blink.cmp.lib.async"]
+			then
+				package.preload["blink.cmp.lib.async"] = function()
+					local task = require("blink.lib.task")
+					return {
+						task = setmetatable({
+							empty = function()
+								return task.resolve()
+							end,
+						}, { __index = task }),
+					}
+				end
+			end
+
 			-- Define language patterns to work better with 'friendly-snippets'
 			local latex_patterns = { "latex/**/*.json", "**/latex.json" }
 			local lang_patterns = {
@@ -265,9 +320,7 @@ return {
 			snippets.setup({
 				snippets = {
 					-- Always load 'snippets/global.json' from config directory
-					snippets.gen_loader.from_file(
-						config_path .. "/snippets/global.json"
-					),
+					snippets.gen_loader.from_file(config_path .. "/snippets/global.json"),
 					-- Load from 'snippets/' directory of plugins, like 'friendly-snippets'
 					snippets.gen_loader.from_lang({
 						lang_patterns = lang_patterns,
@@ -278,13 +331,10 @@ return {
 				},
 				expand = {
 					insert = function(snippet)
-						return require("mini.snippets").default_insert(
-							snippet,
-							{
-								empty_tabstop = "",
-								empty_tabstop_final = "†",
-							}
-						)
+						return require("mini.snippets").default_insert(snippet, {
+							empty_tabstop = "",
+							empty_tabstop_final = "†",
+						})
 					end,
 				},
 			})

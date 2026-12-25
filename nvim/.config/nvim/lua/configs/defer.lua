@@ -1,7 +1,7 @@
 -- Runtime plugins that are off, or can wait until the first screen is drawn
 local M = {}
 
--- cinch's `disable_runtime` sources every runtime plugin itself, which is slower
+-- pep's `disable_runtime` sources every runtime plugin itself, which is slower
 local disabled = {
 	"gzip",
 	"nvim_net_plugin",

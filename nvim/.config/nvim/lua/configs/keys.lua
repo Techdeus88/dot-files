@@ -40,7 +40,7 @@ local function merge_list(base_list, user_list)
 end
 
 --- Load base + user manifests (both optional) and return the merged sections.
----@return { groups: table, global: table<string, DeusKeymap[]>, lsp: DeusKeymap[], lang: DeusKeymap[], filetype: table<string, DeusKeymap[]>, plugins: table }
+---@return { groups: table, global: table<string, DeusKeymap[]>, buffer: table<string, DeusKeymap[]>, window: table<string, DeusKeymap[]>, window: table<string, DeusKeymap[]>, lsp: DeusKeymap[], lang: DeusKeymap[], filetype: table<string, DeusKeymap[]>, plugins: table }
 function M.resolve()
 	local base = require("configs.keymaps")
 	local ok, user = pcall(require, "configs.keymaps.user")
@@ -62,12 +62,9 @@ function M.resolve()
 	local tab = {}
 
 	for _, mode in ipairs({ "normal", "visual", "insert", "terminal" }) do
-		global[mode] =
-			merge_list((base.global or {})[mode], (user.global or {})[mode])
-		buffer[mode] =
-			merge_list((base.buffer or {})[mode], (user.buffer or {})[mode])
-		window[mode] =
-			merge_list((base.window or {})[mode], (user.window or {})[mode])
+		global[mode] = merge_list((base.global or {})[mode], (user.global or {})[mode])
+		buffer[mode] = merge_list((base.buffer or {})[mode], (user.buffer or {})[mode])
+		window[mode] = merge_list((base.window or {})[mode], (user.window or {})[mode])
 		tab[mode] = merge_list((base.tab or {})[mode], (user.tab or {})[mode])
 	end
 
@@ -93,6 +90,7 @@ function M.resolve()
 		buffer = buffer,
 		global = global,
 		tab = tab,
+		plugins = vim.tbl_extend("force", base.plugins or {}, user.plugins or {}),
 	}
 end
 
@@ -105,12 +103,107 @@ end
 --- (measured: `keys.install` became nil). `nil` is the honest way to say "no overrides".
 ---@param plugin string
 ---@return table|nil
-function M.plugin(plugin)
-	local overrides = (require("keys.base").plugins or {})[plugin]
+function M.plugin(plugin, mode)
+	local overrides = ((require("configs.keymaps").plugins or {})[plugin] or {})[mode]
 	if type(overrides) ~= "table" or next(overrides) == nil then
 		return nil
 	end
 	return overrides
+end
+
+--- Manifest section names -> vim mode letters.
+local MODE = {
+	normal = "n",
+	visual = "x",
+	select = "s",
+	insert = "i",
+	operator = "o",
+	terminal = "t",
+	command = "c",
+}
+M.MODE = MODE
+
+--- One manifest tuple `{ lhs, rhs, desc, opts? }` -- the same shape as every other section --
+--- as `mode, lhs, rhs, opts`. `opts.mode` (4th element) overrides the section's mode; `extra`
+--- is folded in under the entry's own opts (e.g. a `buffer` for on_attach).
+--- `rhs` may be nil: a key that only triggers a lazy load, the plugin maps it itself.
+---@param t DeusKeymap
+---@param section_mode string|string[]
+---@param extra? table
+---@return string|string[] mode, string lhs, string|function|nil rhs, table opts
+local function unpack_tuple(t, section_mode, extra)
+	local opts = vim.tbl_extend("force", { silent = true }, extra or {}, t[4] or {})
+	local mode = opts.mode or section_mode
+	opts.mode = nil
+	opts.desc = t[3]
+	return mode, t[1], t[2], opts
+end
+
+--- Every tuple of a plugin's mode sections (or of one nested section, e.g. `on_attach`),
+--- unpacked as `mode, lhs, rhs, opts`.
+---@param plugin string
+---@param nested? string
+---@param extra? table
+---@return fun(): string|string[], string, string|function|nil, table
+local function entries(plugin, nested, extra)
+	local sections = M.resolve().plugins[plugin] or {}
+	if nested then
+		sections = sections[nested] or {}
+	end
+	return coroutine.wrap(function()
+		for section, list in pairs(sections) do
+			local mode = MODE[section]
+			if mode and type(list) == "table" then
+				for _, t in ipairs(list) do
+					coroutine.yield(unpack_tuple(t, mode, extra))
+				end
+			end
+		end
+	end)
+end
+
+--- `vim.keymap.set` for one unpacked tuple; a nil rhs is a lazy-load trigger only.
+local function set_entry(mode, lhs, rhs, opts)
+	if rhs ~= nil then
+		vim.keymap.set(mode, lhs, rhs, opts)
+	end
+end
+
+--- A plugin's manifest keys as a pep `keys` spec, for a module to put on its spec:
+---   keys = require("configs.keys").spec("vdiff.nvim")
+--- pep then lazy-loads the plugin on the key AND maps it once loaded. Returns nil when
+--- the plugin has no keys (an empty list would be a "keys" trigger with nothing in it).
+---@param plugin string the manifest name, by convention the repo name ("gitsigns.nvim")
+---@return table[]|nil
+function M.spec(plugin)
+	local out = {}
+	for mode, lhs, rhs, opts in entries(plugin) do
+		local k = vim.tbl_extend("force", {}, opts, { mode = mode })
+		k[1], k[2] = lhs, rhs
+		out[#out + 1] = k
+	end
+	return #out > 0 and out or nil
+end
+
+--- Bind a plugin's manifest keys now, from inside its config/after/init: for keys that
+--- must exist only once the plugin is set up (mini modules, keys made in `after`).
+---   config = function() require("x").setup(); require("configs.keys").set("x.nvim") end
+---@param plugin string
+function M.set(plugin)
+	for mode, lhs, rhs, opts in entries(plugin) do
+		set_entry(mode, lhs, rhs, opts)
+	end
+end
+
+--- Bind a plugin's buffer-local keys (its manifest `on_attach` section) in `buf`, for a
+--- plugin that hands you a buffer to map in, such as gitsigns' `on_attach`:
+---   on_attach = function(buf) require("configs.keys").attach("gitsigns.nvim", buf) end
+---@param plugin string
+---@param buf integer
+function M.attach(plugin, buf)
+	for mode, lhs, rhs, opts in entries(plugin, "on_attach", { buffer = buf }) do
+		set_entry(mode, lhs, rhs, opts)
+	end
 end
 
 function M.apply()
@@ -132,13 +225,9 @@ function M.apply()
 	---@param list DeusKeymap[]
 	---@param into table?
 	local function apply_list(default_mode, list, into)
+		local shared = vim.tbl_extend("force", base_opts, into or {})
 		for _, t in ipairs(list) do
-			local extra = t[4] or {}
-			local mode = extra.mode or default_mode
-			local opts = vim.tbl_extend("force", base_opts, into or {}, extra)
-			opts.mode = nil
-			opts.desc = t[3]
-			vim.keymap.set(mode, t[1], t[2], opts)
+			set_entry(unpack_tuple(t, default_mode, shared))
 		end
 	end
 	apply_list("n", m.global.normal)
@@ -150,6 +239,10 @@ function M.apply()
 	apply_list("n", m.window.normal)
 
 	vim.api.nvim_create_augroup(AUGROUP, { clear = true })
+
+	-- Plugin keys are NOT bound here: each plugin binds its own section of
+	-- configs/keymaps/plugins.lua, through keys.spec() / keys.set() / keys.attach(), at the
+	-- moment the plugin is there to answer them.
 
 	-- LSP verbs, buffer-local on attach. Each entry may carry opts { mode?, cap? }:
 	--   mode = the keymap mode (default "n"); cap = a capability GUARD so the key is only

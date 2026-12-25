@@ -88,6 +88,9 @@ Formatting.formatters = {
 		"isort --profile black --filename % -",
 		"black --quiet --stdin-filename % -",
 	},
+	sh = { "shfmt -i 2 -ci" },
+	yaml = { "prettier --stdin-filepath %" },
+	markdown = { "prettier --stdin-filepath %" },
 }
 
 --- Extract the executable binary name from a command string or table
@@ -135,7 +138,7 @@ function Formatting.list_formatters(filetype_or_bufnr, opts)
 				table.insert(external_formatters, {
 					name = name,
 					cmd = cmd_str,
-					available = vim.fn.executable(exe) == 1,
+					available = Langs.is_installed(exe),
 					type = "external",
 					active = enabled,
 					enabled = enabled,
@@ -210,7 +213,7 @@ function Formatting.list_formatters(filetype_or_bufnr, opts)
 			table.insert(formatprg_formatters, {
 				name = name,
 				cmd = prg,
-				available = vim.fn.executable(exe) == 1,
+				available = Langs.is_installed(exe),
 				type = "formatprg",
 				active = enabled and n_external == 0 and n_lsp == 0,
 				enabled = enabled,
@@ -423,12 +426,12 @@ end
 -- Autocommand for auto-formatting on save
 local format_augroup =
 	vim.api.nvim_create_augroup("UserConfigFormatting", { clear = true })
-vim.api.nvim_create_autocmd("BufWritePre", {
-	group = format_augroup,
-	callback = function(args)
-		Formatting.format(args.buf)
-	end,
-})
+-- vim.api.nvim_create_autocmd("BufWritePre", {
+-- 	group = format_augroup,
+-- 	callback = function(args)
+-- 		Formatting.format(args.buf)
+-- 	end,
+-- })
 vim.api.nvim_create_autocmd({ "BufWipeout", "BufDelete" }, {
 	group = format_augroup,
 	callback = function(args)
@@ -481,5 +484,52 @@ vim.api.nvim_create_user_command("Format", function()
 	Formatting.format(0)
 end, { desc = "Format current buffer natively" })
 
-Config.formatting = Formatting
+local async = vim.async
+
+function Formatting.async_format_buffer(bufnr)
+	async.run(function()
+		print("Formatting buffer " .. bufnr .. " asynchronously...")
+		local tick = vim.api.nvim_buf_get_changedtick(bufnr)
+		local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+		local input = table.concat(lines, "\n")
+
+		local obj = async.await(
+			3,
+			vim.system,
+			{ "stylua", "-" },
+			{ stdin = input }
+		)
+		if obj.code ~= 0 then
+			return
+		end
+
+		async.await(1, vim.schedule)
+
+		-- Abort if the buffer closed or you typed while stylua was running
+		if
+			not vim.api.nvim_buf_is_valid(bufnr)
+			or vim.api.nvim_buf_get_changedtick(bufnr) ~= tick
+		then
+			return
+		end
+
+		-- Trim trailing newline added by stylua stdout so we don't add an extra blank line
+		local new_lines =
+			vim.split(obj.stdout:gsub("\n$", ""), "\n", { plain = true })
+		vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, new_lines)
+
+		-- Save the formatted changes without re-triggering BufWritePost
+		vim.cmd("silent noautocmd write")
+		print("Buffer " .. bufnr .. " formatted and saved.")
+	end)
+end
+
+vim.api.nvim_create_autocmd("BufWritePost", {
+	group = format_augroup,
+	pattern = "*.lua",
+	callback = function(args)
+		Formatting.async_format_buffer(args.buf)
+	end,
+})
+
 return Formatting

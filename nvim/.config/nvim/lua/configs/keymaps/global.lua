@@ -8,166 +8,8 @@
 -- Operator-pending (o) maps live in normal with opts.mode = "o".
 local global = {}
 
+local session = require("configs.session")
 -- ── Helpers used by rhs values ─────────────────────────────
-
--- A value as one table cell: lists joined, tables inline, `|` escaped
--- Longest a table cell gets: a whole `opts` table would otherwise be thousands of columns
--- wide, and the table would wrap into a block of lines per row.
-local cell_max = 80
-local pack_win
-
--- Cut `s` to cell_max columns, with an ellipsis when it is cut.
-local function clip(s)
-	if vim.fn.strdisplaywidth(s) > cell_max then
-		return vim.fn.strcharpart(s, 0, cell_max - 1) .. "…"
-	end
-	return s
-end
-
-local function cell(v)
-	if type(v) == "table" then
-		v = vim.islist(v) and table.concat(vim.tbl_map(tostring, v), ", ")
-			or vim.inspect(v, { newline = " ", indent = "" })
-	end
-	return (clip(tostring(v)):gsub("|", "\\|"))
-end
-
--- A value as inline code, for paths, URLs and hashes
-local function code(v)
-	return v and ("`%s`"):format(clip(tostring(v))) or "-"
-end
-
--- Append a two-column markdown table
-local function add_table(lines, rows, start)
-	if start then
-		vim.list_extend(lines, { "| Property | Value |", "| --- | --- |" })
-	end
-	for _, r in ipairs(rows) do
-		lines[#lines + 1] = ("| %s | %s |"):format(r[1], r[2])
-	end
-end
-
--- Cinch fields worth showing, in display order
-local cinch_keys = {
-	"build",
-	"load",
-	"init",
-	"opts",
-	"config",
-	"after",
-	"priority",
-	"event",
-	"ft",
-	"cmd",
-	"keys",
-	"deps",
-	"main",
-	"cond",
-}
-
-local function pack_report()
-	local plugs = vim.pack.get(nil, { info = false })
-	table.sort(plugs, function(a, b)
-		return a.spec.name:lower() < b.spec.name:lower()
-	end)
-
-	local lines = {
-		("# vim.pack plugins (%d)"):format(#plugs),
-		"",
-		("_Snapshot %s_"):format(os.date("%Y-%m-%d %H:%M")),
-		"",
-		"| Plugin | Active | Load | Revision |",
-		"| --- | --- | --- | --- |",
-	}
-	-- Overview first: one row per plugin
-	for _, p in ipairs(plugs) do
-		local pm = p.spec.data or {}
-		lines[#lines + 1] = ("| %s | %s | %s | %s |"):format(
-			p.spec.name,
-			p.active and "yes" or "no",
-			pm.load == nil and "trigger"
-				or (
-					pm.load == "later" and "later"
-					or pm.load == "now" and "now"
-					or "-"
-				),
-			code(p.rev and p.rev:sub(1, 7))
-		)
-	end
-
-	-- Then each plugin: what vim.pack knows, then how Cinch handles it
-	for _, p in ipairs(plugs) do
-		vim.list_extend(lines, { "", "## " .. p.spec.name, "" })
-		add_table(lines, {
-			{ "src", code(p.spec.src) },
-			{ "version", cell(p.spec.version or "default branch") },
-			{ "rev", code(p.rev) },
-			{ "active", p.active and "yes" or "no" },
-			{ "path", code(vim.fn.fnamemodify(p.path, ":~")) },
-		}, true)
-
-		local pm = p.spec.data
-		local rows = {}
-		for _, key in ipairs(cinch_keys) do
-			local v = pm and pm[key]
-			-- Empty lists say nothing; leave them out
-			if v ~= nil and not (type(v) == "table" and vim.tbl_isempty(v)) then
-				rows[#rows + 1] = { key, cell(v) }
-			end
-		end
-		if pm == nil then
-			lines[#lines + 1] = "_Not in your config (lockfile only)._"
-		elseif #rows == 0 then
-			lines[#lines + 1] = "_No stored data._"
-		else
-			add_table(lines, rows, false)
-		end
-	end
-	return lines
-end
-
--- The width the report's text takes once rendered: markdown markers are hidden (backticks,
--- the `\|` escapes of a table cell), so they do not count. Plus a gutter each side, and
--- never wider than the screen, so a table does not wrap to fit it.
-local function content_width(lines)
-	local widest = 0
-	for _, line in ipairs(lines) do
-		local shown = line:gsub("`", ""):gsub("\\|", "|")
-		widest = math.max(widest, vim.fn.strdisplaywidth(shown))
-	end
-	return math.min(math.max(widest + 4, 40), vim.o.columns - 4)
-end
-
-local function send_to_scratch()
-	if pack_win and pack_win:valid() then
-		return pack_win:close()
-	end
-	local lines = pack_report()
-	local buf = vim.api.nvim_create_buf(false, true)
-	vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-	vim.bo[buf].modifiable = false
-	vim.bo[buf].bufhidden = "wipe"
-	vim.bo[buf].filetype = "markdown"
-
-	pack_win = require("snacks").win({
-		buf = buf,
-		style = "scratch",
-		title = " Cinch.nvim / vim.pack ",
-		width = content_width(lines),
-		bo = { buftype = "nofile", bufhidden = "wipe", buflisted = false },
-		wo = {
-			number = false,
-			relativenumber = false,
-			signcolumn = "no",
-			foldcolumn = "0",
-			statuscolumn = "",
-			spell = false,
-			wrap = false,
-		},
-		keys = { q = "close" },
-	})
-end
-
 local function toggle_conceal()
 	vim.wo.conceallevel = vim.wo.conceallevel == 0 and 2 or 0
 end
@@ -287,11 +129,8 @@ global.normal = {
 	{
 		"<leader>xl",
 		function()
-			local success, err = pcall(
-				vim.fn.getloclist(0, { winid = 0 }).winid ~= 0
-						and vim.cmd.lclose
-					or vim.cmd.lopen
-			)
+			local success, err =
+				pcall(vim.fn.getloclist(0, { winid = 0 }).winid ~= 0 and vim.cmd.lclose or vim.cmd.lopen)
 			if not success and err then
 				vim.notify(err, vim.log.levels.ERROR)
 			end
@@ -302,10 +141,7 @@ global.normal = {
 	{
 		"<leader>xq",
 		function()
-			local success, err = pcall(
-				vim.fn.getqflist({ winid = 0 }).winid ~= 0 and vim.cmd.cclose
-					or vim.cmd.copen
-			)
+			local success, err = pcall(vim.fn.getqflist({ winid = 0 }).winid ~= 0 and vim.cmd.cclose or vim.cmd.copen)
 			if not success and err then
 				vim.notify(err, vim.log.levels.ERROR)
 			end
@@ -340,7 +176,7 @@ global.normal = {
 	},
 	-- Keyword program (K for help on word under cursor)
 	{
-		"<leader>K",
+		"<leader>lK",
 		"<cmd>norm! K<cr>",
 		"Keywordprg",
 		{},
@@ -378,16 +214,7 @@ global.normal = {
 	-- Fix spelling (picks first suggestion)
 	{ "z0", "1z=", "Fix word under cursor", {} },
 	{ "<leader>bD", "<cmd>g/^$/d<CR>", "Delete Blank Lines", {} },
-	-- Multicursors
-	-- VS Code-ish "select all occurrences" of word under cursor, then change
-	{ "<leader>ma", "zq*", "Cursor at every match of word", { remap = true } },
-	-- Cursor on every match of the last search
-	{ "<leader>mn", "zqgn", "Cursor at every search match", { remap = true } },
-	-- Add cursor and step to next match (like Ctrl-D in VS Code)
-	{ "<leader>md", "1Qn", "Add cursor, go to next match" },
-	-- Follow mode / restore
-	{ "<leader>mf", "q=", "Toggle multicursor follow mode", { remap = true } },
-	{ "<leader>mr", "gQ", "Restore last multicursors", { remap = true } },
+	-- Multicursor keymaps live in configs/multicursor.lua (<leader>m…)
 	-------------------------
 	-- VS Code style: Shift+arrows start a charwise selection
 	{ "<S-Left>", "v<Left>", "Select left", { silent = true } },
@@ -433,7 +260,7 @@ global.normal = {
 		"Change cwd to file directory",
 		{},
 	},
-	{ "<Leader>cu", "<Cmd>Cinch update<CR>", "Update Cinch", {} },
+	{ "<Leader>cu", "<Cmd>Pep update<CR>", "Update Pep", {} },
 
 	-- MiniHarp
 	{
@@ -471,31 +298,117 @@ global.normal = {
 	{ "<C-s>", "<cmd>update<cr>", "Save", { silent = true } },
 
 	-- Git
-	{ "<Leader>gs", "<Cmd>Git<CR>", "Git status", {} },
-	{ "<Leader>gp", "<Cmd>Git push<CR>", "Git push", {} },
-	{ "<Leader>cc", "<Cmd>Cinch<CR>", "Cinch", { silent = true } },
+	-- <leader>gs / <leader>gp are snacks' Git Status / GitHub PRs (plugins.lua), which have
+	-- always won them: these never ran.
+	-- { "<Leader>gs", "<Cmd>Git<CR>", "Git status", {} },
+	-- { "<Leader>gp", "<Cmd>Git push<CR>", "Git push", {} },
+	{ "<Leader>pp", "<Cmd>Pep<CR>", "Pep", { silent = true } },
 	{ "U", "<C-r>", "Redo", { silent = true } },
 	{ "<A-a>", "ggVG", "Select all", { silent = true } },
 	{
-		"<Leader>D",
+		"<leader>yd",
 		'"_d',
 		"Delete without yanking",
 		{ silent = true, mode = { "n", "x" } },
 	},
 	{
 		"<Leader>ss",
-		"<Cmd>AutoSession save<CR>",
+		"<Cmd>Session save<CR>",
 		"Save session",
 		{ silent = true },
 	},
-	-- Cinch / vim.pack report
-	{ "<leader>cC", send_to_scratch, "Print Plugin vim.pack", {} },
+	-- Pep / vim.pack report
+	{ "<leader>pP", ":PackReport<CR>", "Print Plugin vim.pack", {} },
+	{ "<leader>ps", ":PackReportSplit<CR>", "Print Plugin vim.pack split", {} },
+	{
+		"<leader>pt",
+		function()
+			local t = require("core.pack").get_startup_time()
+			if t then
+				vim.notify(("Startup time: %.1fms"):format(t), vim.log.levels.INFO, { title = "Pep.nvim" })
+			else
+				vim.notify("Startup time not recorded", vim.log.levels.INFO, { title = "Pep.nvim" })
+			end
+		end,
+		"Show startup time",
+		{},
+	},
 
 	-- Windows
-	{ "<Leader><C-w>", "<Cmd>close<CR>", "Close Window", { silent = true } },
+	-- Close Window: <leader>wq
 
 	-- Toggles
 	{ [[\o]], toggle_conceal, "Toggle conceal", { silent = true } },
+
+	{
+		"<leader>lr",
+		function()
+			local file = vim.fn.expand("%:p")
+			local lines = {}
+			local orig_print = print
+			_G.print = function(...)
+				local parts = {}
+				for i = 1, select("#", ...) do
+					parts[i] = tostring((select(i, ...)))
+				end
+				vim.list_extend(lines, vim.split(table.concat(parts, "\t"), "\n"))
+			end
+
+			local ok, res = pcall(dofile, file)
+			if ok and type(res) == "table" and type(res.pwait) == "function" then
+				ok, res = res:pwait(10000) -- a vim.async task: wait for it, at most 10s
+			end
+			_G.print = orig_print
+
+			if not ok then
+				vim.list_extend(lines, vim.split("Error: " .. tostring(res), "\n"))
+			elseif res ~= nil then
+				vim.list_extend(lines, vim.split("=> " .. vim.inspect(res), "\n"))
+			end
+
+			local buf = vim.api.nvim_create_buf(false, true) -- scratch: nofile, no swap file
+			vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+			vim.api.nvim_open_win(buf, true, { split = "right", win = -1 }) -- far right, full height
+		end,
+		"Run Lua file - scratch output",
+		{},
+	},
+
+	{
+		"<leader>qn",
+		function()
+			session.ask_name(session.cwd())
+		end,
+		"Name session",
+		{},
+	},
+
+	{
+		"<leader>qr",
+		function()
+			session.restore(session.cwd())
+		end,
+		"Restore session",
+		{},
+	},
+
+	{
+		"<leader>qd",
+		function()
+			session.remove(session.cwd())
+		end,
+		"Delete session",
+		{},
+	},
+
+	{
+		"<leader>qs",
+		function()
+			session.save()
+		end,
+		"Save session",
+		{},
+	},
 }
 
 global.visual = {
@@ -564,13 +477,7 @@ global.visual = {
 		{ remap = true, mode = { "n", "x" } },
 	},
 
-	{ "<Leader>p", '"_dP', "Paste without yanking", {} },
-	{
-		"<leader>ma",
-		"zq*",
-		"Cursor at every match in selection",
-		{ remap = true },
-	},
+	{ "<leader>yp", '"_dP', "Paste without yanking", {} },
 	{ "y", [["+y]], "Yank to system clipboard", {} },
 }
 

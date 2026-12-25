@@ -1,9 +1,9 @@
+local keys = require("configs.keys")
+
 return {
-	group = "tools",
-	event = { "BufReadPost" },
-	load = "trigger",
 	{ -- tiny-cmdline.nvim: center the cmd line
 		"rachartier/tiny-cmdline.nvim",
+		load = "later",
 		config = function()
 			require("tiny-cmdline").setup({
 				width = { value = "30%" },
@@ -17,99 +17,41 @@ return {
 	},
 	{ -- fff: file, grep, and more...
 		"dmtrKovalenko/fff",
-		keys = {
-			{
-				"ff",
-				function()
-					require("fff").find_files()
-				end,
-				desc = "FFFind files",
-			},
-			{
-				"fg",
-				function()
-					require("fff").live_grep()
-				end,
-				desc = "LiFFFe grep",
-			},
-			{
-				"fz",
-				function()
-					require("fff").live_grep({
-						grep = { modes = { "fuzzy", "plain" } },
-					})
-				end,
-				desc = "Live fffuzy grep",
-			},
-			{
-				"fw",
-				function()
-					require("fff").live_grep_under_cursor()
-				end,
-				mode = { "n", "x" },
-				desc = "Search current word / selection",
-			},
-		},
-		-- Downloads a prebuilt binary, else falls back to cargo build. With `done`, cinch
+		load = "later",
+		keys = keys.spec("fff"), -- configs/keymaps/plugins.lua
+		-- Downloads a prebuilt binary, else falls back to cargo build. With `done`, pep
 		-- runs it in the background: download_or_build_binary() blocks Neovim until it ends.
-		build = function(_, done)
-			local dl = require("fff.download")
-			dl.download_binary(function(ok)
-				if ok then
-					return done(true)
-				end
-				-- Called from vim.system's callback, where vim.fn is off limits.
-				vim.schedule(function()
-					dl.build_binary(function(built, err)
-						done(built, err)
-					end)
-				end)
-			end)
+		build = function()
+			require("fff.download").download_or_build_binary()
 		end,
-		init = function()
-			vim.g.fff = {
-				lazy_sync = true,
-				debug = { enabled = true, show_scores = true },
-			}
+		-- build = function(_, done)
+		-- 	local dl = require("fff.download")
+		-- 	dl.download_binary(function(ok)
+		-- 		if ok then
+		-- 			return done(true)
+		-- 		end
+		-- 		-- Called from vim.system's callback, where vim.fn is off limits.
+		-- 		vim.schedule(function()
+		-- 			dl.build_binary(function(built, err)
+		-- 				done(built, err)
+		-- 			end)
+		-- 		end)
+		-- 	end)
+		-- end,
+		-- fff's setup(opts) is just `vim.g.fff = opts`, so the table must be whole: set
+		-- in init (read by plugin/fff.lua) and repeated in opts, or setup drops lazy_sync.
+		init = function(p)
+			vim.g.fff = p.spec.opts
 		end,
-		opts = { debug = { enabled = true, show_scores = true } },
-	},
-	{ -- pomo.nvim: pomodoro timer
-		"epwalsh/pomo.nvim",
-		version = "*",
-		cmd = { "TimerStart", "TimerRepeat", "TimerSession" },
-		config = function()
-			require("pomo").setup({
-				sessions = {
-					pomodoro = {
-						{ name = "Work", duration = "25m" },
-						{ name = "Short Break", duration = "5m" },
-						{ name = "Work", duration = "25m" },
-						{ name = "Short Break", duration = "5m" },
-						{ name = "Work", duration = "25m" },
-						{ name = "Long Break", duration = "15m" },
-					},
-				},
-			})
-		end,
+		opts = {
+			lazy_sync = true,
+			debug = { enabled = true, show_scores = true },
+		},
 	},
 	{ -- codesnap.nvim take pictures of code
 		"mistricky/codesnap.nvim",
 		build = "make build_generator", -- Requires 'make' and 'rust' to compile locally
-		keys = {
-			{
-				"<leader>cs",
-				"<cmd>CodeSnap<cr>",
-				mode = "x",
-				desc = "Copy code snapshot",
-			},
-			{
-				"<leader>cS",
-				"<cmd>CodeSnapSave<cr>",
-				mode = "x",
-				desc = "Save code snapshot",
-			},
-		},
+		keys = keys.spec("codesnap.nvim"), -- configs/keymaps/plugins.lua
 		opts = {
 			save_path = "~/Pictures/code_sreenshots/", -- Where images are saved
 			has_line_number = true, -- Show line numbers in image
@@ -165,28 +107,17 @@ return {
 			vim.api.nvim_create_user_command("BenchmarkStartup", function()
 				vim.cmd.StartupTime()
 			end, {
-				desc = "Analyze VelocityNvim startup performance (detailed plugin breakdown)",
+				desc = "Analyze DeusNVIM startup performance (detailed plugin breakdown)",
 			})
 
-			vim.keymap.set("n", "<leader>bs", "<cmd>StartupTime<CR>", {
-				desc = Config.icons.info .. " Startup Benchmark",
-				silent = true,
-			})
+			-- Its <leader>bs key is commented out in configs/keymaps/plugins.lua (taken by buffer.lua)
 		end,
 		config = false,
 	},
 	{ -- color-picker: used to select colors
 		"eero-lehtinen/oklch-color-picker.nvim",
 		version = vim.version.range("*"),
-		keys = {
-			{
-				"<leader>vc",
-				function()
-					require("oklch-color-picker").pick_under_cursor()
-				end,
-				desc = "Color pick under cursor",
-			},
-		},
+		keys = keys.spec("oklch-color-picker.nvim"), -- configs/keymaps/plugins.lua
 		config = function()
 			local cp = require("oklch-color-picker")
 			cp.setup({
@@ -200,24 +131,7 @@ return {
 		"obsidian-nvim/obsidian.nvim",
 		version = vim.version.range("*"),
 		cmd = { "Obsidian" },
-		keys = {
-			{ "<leader>no", "<cmd>Obsidian open<cr>", desc = "Obsidian Open" },
-			{
-				"<leader>nf",
-				"<cmd>Obsidian quick_switch<cr>",
-				desc = "Obsidian Find Files",
-			},
-			{
-				"<leader>nn",
-				"<cmd>Obsidian new<CR>",
-				desc = "Obsidian New Note",
-			},
-			{
-				"<leader>nw",
-				"<cmd>Obsidian workspace<CR>",
-				desc = "Obsidian Workspace",
-			},
-		},
+		keys = keys.spec("obsidian.nvim"), -- configs/keymaps/plugins.lua
 		dependencies = { { "nvim-lua/plenary.nvim", branch = "master" } },
 		opts = {
 			legacy_commands = false,

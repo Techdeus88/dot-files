@@ -1,9 +1,9 @@
+local keys = require("configs.keys")
+
 return {
-	group = "ui",
-	event = { "BufReadPost", "BufNewFile" },
-	onrder = 50,
 	{
 		"NMAC427/guess-indent.nvim",
+		event = { "BufReadPost", "BufNewFile" },
 		opts = {},
 		after = function() -- files opened before it loaded
 			for _, buf in ipairs(vim.api.nvim_list_bufs()) do
@@ -27,31 +27,27 @@ return {
 			})
 		end,
 		after = function()
-			vim.keymap.set({ "n", "v" }, "<leader>tW", function()
-				require("visual-whitespace").toggle()
-			end, { desc = "Toggle visual whitespace" })
+			keys.set("visual-whitespace.nvim")
 		end,
 	},
 	{ -- incline.nvim floating statusline, winbar or simple bar
 		"b0o/incline.nvim",
+		event = { "BufReadPost", "BufNewFile" },
 		config = function()
 			local Incline = require("incline")
 			vim.api.nvim_create_autocmd("User", {
-				pattern = "CinchLater",
+				pattern = "PepLater",
 				callback = function()
 					Incline.refresh()
 				end,
 			})
 			local function session_status()
-				if vim.v.this_session == "" then
+				local ok, lib = pcall(require, "configs.session")
+				local current = ok and lib.current()
+				if not current or current.name == "" then
 					return "  No session" -- no session loaded or saved yet
 				end
-				local ok, lib = pcall(require, "auto-session.lib")
-				if not ok then
-					return "  No session"
-				end
-
-				return "󰌶 " .. lib.current_session_name(true)
+				return "󰌶 " .. current.name
 			end
 
 			local bit = require("bit")
@@ -174,21 +170,40 @@ return {
 			end
 			Incline.setup({
 				hide = {
-					cursorline = "smart",
+					cursorline = "focused_win",
 				},
 				render = function(props)
-					local segments = { session_status() }
+					local segments = {}
+
+					-- The git/diag helpers live in core.ui.statusline, which may load
+					-- later (now_if_args/later). Pull it in on demand; require is idempotent.
+					if not (Config.sl_git_for and Config.sl_diag_for) then
+						pcall(require, "core.ui.statusline")
+					end
+
+					local session = session_status()
+					if session ~= "" then
+						segments[#segments + 1] = session
+					end
 
 					-- Git branch/state, moved here from the statusline
-					local git =
-						widget_parts(Config.sl_git_for(props.buf), props.win)
+					local git = Config.sl_git_for
+							and widget_parts(
+								Config.sl_git_for(props.buf),
+								props.win
+							)
+						or {}
 					if #git > 0 then
 						segments[#segments + 1] = git
 					end
 
 					-- Diagnostic counts, moved here from the statusline
-					local diag =
-						widget_parts(Config.sl_diag_for(props.buf), props.win)
+					local diag = Config.sl_diag_for
+							and widget_parts(
+								Config.sl_diag_for(props.buf),
+								props.win
+							)
+						or {}
 					if #diag > 0 then
 						segments[#segments + 1] = diag
 					end
@@ -261,201 +276,6 @@ return {
 					width = "fit",
 				},
 			})
-		end,
-	},
-	{ -- neo-tree: file explorer
-		"nvim-neo-tree/neo-tree.nvim",
-		version = vim.version.range("3"),
-		cmd = "Neotree",
-		keys = {
-			{
-				"<leader>e",
-				function()
-					local path = vim.fn.expand("%:p")
-					require("neo-tree.command").execute({
-						action = "focus",
-						source = "filesystem",
-						position = "left",
-						reveal_file = vim.uv.fs_stat(path) and path
-							or vim.fn.getcwd(),
-						reveal_force_cwd = true,
-					})
-				end,
-				desc = "Open neo-tree at current file or working directory",
-			},
-		},
-		deps = { "nvim-lua/plenary.nvim", "MunifTanjim/nui.nvim" },
-		config = function()
-			-- Define Vim global for LSP
-			---@diagnostic disable-next-line: undefined-global
-			local vim = vim
-			-- Neo-tree Setup
-			local options = {
-				close_if_last_window = true,
-				popup_border_style = "rounded",
-				enable_git_status = true,
-				enable_diagnostics = true,
-				sort_case_insensitive = true,
-				log_level = "info", -- Fix: String instead of number (trace|debug|info|warn|error|fatal)
-				log_to_file = false,
-				-- Define sources
-				sources = { "filesystem", "buffers", "git_status" },
-				source_selector = {
-					winbar = true, -- Enables the source selector in the window bar
-					statusline = false, -- Disables the source selector in the statusline
-					content_layout = "center",
-					sources = { -- Defines the displayed tabs
-						{
-							source = "filesystem",
-							display_name = Config.icons.document .. " Files ",
-						},
-						{
-							source = "buffers",
-							display_name = Config.icons.formatter
-								.. " Buffers ",
-						},
-						{
-							source = "git_status",
-							display_name = Config.icons.branch .. " Git ",
-						},
-					},
-				},
-				default_component_configs = {
-					container = { enable_character_fade = true },
-					indent = {
-						indent_size = 2,
-						padding = 1,
-						with_markers = true,
-						-- indent_marker = icons.get("indent"),
-						-- last_indent_marker = icons.get("indent"),
-						highlight = "NeoTreeIndentMarker",
-						with_expanders = true,
-						-- expander_collapsed = icons.ui.arrow_right,
-						-- expander_expanded = icons.ui.arrow_down,
-						expander_highlight = "NeoTreeExpander",
-					},
-					icon = {
-						-- folder_closed = icons.files.folder.default,
-						-- folder_open = icons.files.folder.open,
-						-- folder_empty = icons.files.folder.empty,
-						-- folder_empty_open = icons.files.folder.empty_open,
-						-- default = icons.files.default,
-						highlight = "NeoTreeFileIcon",
-					},
-					modified = {
-						symbol = Config.icons.bullet,
-						highlight = "NeoTreeModified",
-					},
-					diagnostics = {
-						symbols = {
-							-- error = icons.diagnostics.error .. " ",
-							-- warn = icons.diagnostics.warn .. " ",
-							-- info = icons.diagnostics.info .. " ",
-							-- hint = icons.diagnostics.hint .. " ",
-						},
-						highlights = {
-							error = "DiagnosticSignError",
-							warn = "DiagnosticSignWarn",
-							info = "DiagnosticSignInfo",
-							hint = "DiagnosticSignHint",
-						},
-					},
-					name = {
-						trailing_slash = false,
-						use_git_status_colors = true,
-						highlight = "NeoTreeFileName",
-						highlight_opened_files = true, -- Highlight opened files
-						highlight_diagnostics = true,
-					},
-					git_status = {
-						symbols = {
-							-- added = icons.git.addedsymbol,
-							-- modified = icons.git.changesymbol,
-							-- deleted = icons.git.deletesymbol,
-							-- renamed = icons.git.renamed,
-							-- untracked = icons.git.untracked,
-							-- ignored = icons.git.ignored,
-							-- unstaged = icons.git.unstaged,
-							-- staged = icons.git.staged,
-							-- conflict = icons.git.unmerged,
-						},
-					},
-				},
-				window = {
-					position = "right",
-					width = 40,
-					mapping_options = { noremap = true, nowait = true },
-					mappings = {
-						["<space>"] = { "toggle_node", nowait = false },
-						["<2-LeftMouse>"] = "open",
-						["<cr>"] = "open",
-						["S"] = "open_split",
-						["s"] = "open_vsplit",
-						["t"] = "open_tabnew",
-						["w"] = "open_with_window_picker",
-						["C"] = "close_node",
-						["a"] = "add",
-						["A"] = "add_directory",
-						["d"] = "delete",
-						["r"] = "rename",
-						["y"] = "copy_to_clipboard",
-						["x"] = "cut_to_clipboard",
-						["p"] = "paste_from_clipboard",
-						["c"] = "copy",
-						["m"] = "move",
-						["q"] = "close_window",
-						["R"] = "refresh",
-						["?"] = "show_help",
-						["<"] = "prev_source",
-						[">"] = "next_source",
-					},
-				},
-				filesystem = {
-					filtered_items = {
-						visible = false,
-						hide_dotfiles = false,
-						hide_gitignored = false,
-						hide_hidden = true,
-						hide_by_name = { "node_modules" },
-						hide_by_pattern = { "*.meta" },
-						always_show = { ".gitignored" },
-						never_show = { ".DS_Store", "thumbs.db" },
-						never_show_by_pattern = { "*.meta" },
-					},
-					follow_current_file = { enabled = true },
-					hijack_netrw_behavior = "open_default",
-					use_libuv_file_watcher = true, -- Enables file watcher for automatic updates
-				},
-				buffers = {
-					follow_current_file = { enabled = true },
-					group_empty_dirs = true,
-					show_unloaded = true,
-				},
-				git_status = { window = { position = "float" } },
-			}
-
-			require("neo-tree").setup(options)
-
-			-- Custom colors for Neo-tree
-			vim.api.nvim_create_autocmd("ColorScheme", {
-				callback = function()
-					-- Neon-orange color for indent lines
-					vim.api.nvim_set_hl(
-						0,
-						"NeoTreeIndentMarker",
-						{ fg = "#ff9e64" }
-					) -- Neon-orange
-					vim.api.nvim_set_hl(
-						0,
-						"NeoTreeExpander",
-						{ fg = "#ff9e64" }
-					) -- Neon-orange
-				end,
-			})
-
-			-- Execute the function immediately (not only on ColorScheme event)
-			vim.api.nvim_set_hl(0, "NeoTreeIndentMarker", { fg = "#ff9e64" })
-			vim.api.nvim_set_hl(0, "NeoTreeExpander", { fg = "#ff9e64" })
 		end,
 	},
 	{ -- screenkey.nvim (Key presses seen)

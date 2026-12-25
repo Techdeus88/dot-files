@@ -21,9 +21,9 @@ window.normal = {
 	{ "<leader>ww", "<C-W>p", "Other Window", remap },
 	{ "<leader>wq", "<C-W>c", "Close Window", remap },
 	{ "<leader>w-", "<C-W>s", "Split Window Below", remap },
-	{ "<leader>sh", "<C-W>s", "Split Window Below", remap },
+	-- <leader>sh is snacks' Help Pages; Split Window Below: <leader>w-
 	{ "<leader>w|", "<C-W>v", "Split Window Right", remap },
-	{ "<leader>|", "<C-W>v", "Split Window Right", remap },
+	-- Split Window Right: <leader>w|
 	{ "<leader>sv", "<C-W>v", "Split Window Right", remap },
 }
 

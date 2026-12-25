@@ -1,5 +1,15 @@
 local M = {}
 
+-- Read the saved scheme from colorscheme.txt (stdpath("data")); falls back to
+-- configs.colorscheme.default_scheme if the file is missing or holds an unknown name
+function M.get_colorscheme()
+	local ok, cs = pcall(require, "configs.colorscheme")
+	if not ok then
+		return "oxide"
+	end
+	return cs.current_scheme()
+end
+
 function M.terminal()
 	local env = vim.env
 	if vim.g.neovide then

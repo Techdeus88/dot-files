@@ -20,8 +20,6 @@ Linting.linters_by_ft = {
 	typescriptreact = { "oxlint" },
 	go = { "golangci-lint" },
 	python = { "ruff" },
-	sh = { "shellcheck" },
-	bash = { "shellcheck" },
 	yaml = { "yamllint" },
 	markdown = { "markdownlint" },
 	dockerfile = { "hadolint" },
@@ -630,7 +628,8 @@ Linting.linter_configs = {
 	},
 	markdownlint = {
 		cmd = "markdownlint",
-		args = { "--stdin" },
+		-- MD013: no line-length warnings for prose
+		args = { "--disable", "MD013", "--stdin" },
 		stdin = true,
 		parser = parse_markdownlint,
 	},
@@ -674,7 +673,7 @@ local function parse_linter_item(item)
 			parser = item.parser or known_cfg.parser or function(out, b)
 				return parse_generic(out, b, name)
 			end,
-			available = vim.fn.executable(exe) == 1,
+			available = Langs.is_installed(exe),
 			active = true,
 		}
 	end
@@ -692,7 +691,7 @@ local function parse_linter_item(item)
 			parser = known_cfg.parser,
 			json = known_cfg.json,
 			cwd = known_cfg.cwd,
-			available = vim.fn.executable(exe) == 1,
+			available = Langs.is_installed(exe),
 			active = true,
 		}
 	end
@@ -707,7 +706,7 @@ local function parse_linter_item(item)
 		parser = function(out, b)
 			return parse_generic(out, b, name)
 		end,
-		available = vim.fn.executable(exe) == 1,
+		available = Langs.is_installed(exe),
 		active = true,
 	}
 end
@@ -1100,5 +1099,4 @@ vim.api.nvim_create_user_command("LintClear", function()
 	Linting.clear(0)
 end, { desc = "Clear lint diagnostics for current buffer" })
 
-Config.linting = Linting
 return Linting

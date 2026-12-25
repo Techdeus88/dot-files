@@ -12,9 +12,7 @@ autocmd("BufReadPost", {
 	group = augroup("last_loc"),
 	callback = function(event)
 		local buf = event.buf
-		if
-			vim.bo[buf].filetype == "gitcommit" or vim.b[buf].lazyvim_last_loc
-		then
+		if vim.bo[buf].filetype == "gitcommit" or vim.b[buf].lazyvim_last_loc then
 			return
 		end
 		vim.b[buf].lazyvim_last_loc = true
@@ -91,11 +89,7 @@ autocmd("FileType", {
 			vim.keymap.set("n", "q", function()
 				local ok = pcall(vim.cmd.close)
 				if not ok then
-					funcs.npcall(
-						vim.api.nvim_buf_delete,
-						event.buf,
-						{ force = true }
-					)
+					funcs.npcall(vim.api.nvim_buf_delete, event.buf, { force = true })
 				end
 			end, {
 				buffer = event.buf,
@@ -163,7 +157,7 @@ autocmd("VimEnter", {
 autocmd("UIEnter", {
 	once = true,
 	callback = function()
-		vim.g.ui_loaded_time = (vim.uv.hrtime() - vim.g.start) / 1e6
+		vim.g.ui_loaded_ms = (vim.uv.hrtime() - vim.g.start) / 1e6
 	end,
 })
 
@@ -183,7 +177,7 @@ autocmd("TextYankPost", {
 ---------------------------------------------------------------------------
 -- 'autoread' gets its own file watchers, so a file changed outside nvim is read
 local resize_timer
-vim.api.nvim_create_autocmd("VimResized", {
+autocmd("VimResized", {
 	group = augroup("resize_splits"),
 	callback = function()
 		if resize_timer then
@@ -202,7 +196,7 @@ vim.api.nvim_create_autocmd("VimResized", {
 ---------------------------------------------------------------------------
 -- Set tab-spacing to 2 for particular filetypes
 ---------------------------------------------------------------------------
-vim.api.nvim_create_autocmd("FileType", {
+autocmd("FileType", {
 	pattern = {
 		"c",
 		"cpp",
@@ -231,13 +225,15 @@ vim.api.nvim_create_autocmd("FileType", {
 -- Tree-sitter highlighting, without waiting for the nvim-treesitter plugin
 ---------------------------------------------------------------------------
 local max_highlight_bytes = 1.5 * 1024 * 1024
+-- Prose filetypes: plain Vim syntax instead of tree-sitter highlighting
+local ts_disabled_fts = { markdown = true, text = true }
 
 autocmd("FileType", {
 	group = augroup("TreesitterStart", { clear = true }),
 	callback = function(ev)
 		local started = vim.b[ev.buf].ts_highlight -- some built-in ftplugins start it
 		local size = vim.fn.getfsize(vim.api.nvim_buf_get_name(ev.buf))
-		if started or size >= max_highlight_bytes then
+		if started or size >= max_highlight_bytes or ts_disabled_fts[ev.match] then
 			return
 		end
 		if vim.bo[ev.buf].buftype == "" then
@@ -261,11 +257,7 @@ autocmd("FileType", {
 	callback = function(ev)
 		local buf = ev.buf
 		local map = function(lhs, rhs, opts)
-			opts = vim.tbl_extend(
-				"force",
-				{ buffer = buf, silent = true },
-				opts or {}
-			)
+			opts = vim.tbl_extend("force", { buffer = buf, silent = true }, opts or {})
 			vim.keymap.set("n", lhs, rhs, opts)
 		end
 
@@ -314,11 +306,7 @@ autocmd("BufWritePost", {
 				"DiagnosticOk",
 			},
 			{
-				("%d %s | %s filesize"):format(
-					lines,
-					lines == 1 and "line" or "lines",
-					size
-				),
+				("%d %s | %s filesize"):format(lines, lines == 1 and "line" or "lines", size),
 				"Comment",
 			},
 		}, false, {})
@@ -329,8 +317,7 @@ autocmd("BufWritePost", {
 -- LSP progress notifications
 ---------------------------------------------------------------------------
 local progress = vim.defaulttable()
-local spinner =
-	{ "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
+local spinner = { "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }
 local pending, flush_timer = {}, nil
 
 local function flush()
@@ -340,9 +327,7 @@ local function flush()
 			id = "lsp_progress",
 			title = p.name,
 			opts = function(notif)
-				notif.icon = p.busy
-						and spinner[math.floor(vim.uv.hrtime() / (1e6 * 80)) % #spinner + 1]
-					or " "
+				notif.icon = p.busy and spinner[math.floor(vim.uv.hrtime() / (1e6 * 80)) % #spinner + 1] or " "
 			end,
 		})
 	end
@@ -376,11 +361,7 @@ autocmd("LspProgress", {
 
 		entry.done = value.kind == "end"
 		local pct = entry.done and 100 or value.percentage or 100
-		entry.msg = ("[%3d%%] %s%s"):format(
-			pct,
-			value.title or "",
-			value.message and (" " .. value.message) or ""
-		)
+		entry.msg = ("[%3d%%] %s%s"):format(pct, value.title or "", value.message and (" " .. value.message) or "")
 		-- messages: every token's line (finished ones included, so "100%" shows once)
 		-- active:   tokens still running; kept for the next event
 		local messages, active = {}, {}
@@ -446,3 +427,25 @@ autocmd("CmdlineLeave", {
 		draw_search_count()
 	end,
 })
+
+-- Config.new_autocmd("User", "BlinkCmpMenuOpen", function()
+-- 	require("copilot.suggestion").dismiss()
+-- 	vim.b.copilot_suggestion_hidden = true
+-- end, "Dismiss copilot suggestion when cmp menu opens")
+
+-- Config.new_autocmd("User", "BlinkCmpMenuClose", function()
+-- 	vim.b.copilot_suggestion_hidden = false
+-- end, "Restore copilot suggestion when cmp menu closes")
+
+-- Commits, pushes and pulls don't touch HEAD's file, so also refresh on these
+Config.new_autocmd({ "FocusGained", "BufWritePost" }, "*", function()
+	for root in pairs(Config.state_cache) do
+		funcs.schedule_refresh(root)
+	end
+end, "Refresh git state")
+
+Config.new_autocmd("User", "NeogitStatusRefreshed", function()
+	for root in pairs(Config.state_cache) do
+		funcs.refresh_git_state(root)
+	end
+end, "Refresh git state after Neogit")

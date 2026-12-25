@@ -4,10 +4,8 @@
   "runtime.path": ["lua/?.lua", "lua/?/init.lua"],
   "workspace.checkThirdParty": false,
   "workspace.library": [
-    "$VIMRUNTIME",
-    "${3rd}/luv/library",
-    "~/.local/share/nvim/site/pack/core/opt/cinch.nvim/lua",
-    "~/.local/share/nvim/site/pack/core/opt/snacks.nvim/lua"
+    "/opt/homebrew/share/nvim/runtime",
+    "${3rd}/luv/library"
   ],
   "diagnostics.disable": ["missing-parameter", "missing-fields"],
   "diagnostics.globals": ["vim"]

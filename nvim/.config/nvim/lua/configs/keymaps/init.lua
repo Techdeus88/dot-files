@@ -3,4 +3,5 @@ return {
 	global = require("configs.keymaps.global"),
 	tab = require("configs.keymaps.tab"),
 	window = require("configs.keymaps.window"),
+	plugins = require("configs.keymaps.plugins"),
 }

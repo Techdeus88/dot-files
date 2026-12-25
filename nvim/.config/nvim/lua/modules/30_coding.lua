@@ -1,3 +1,5 @@
+local keys = require("configs.keys")
+
 local function is_closer(text)
 	return text:match("^%s*[%]%)}]+[,;]?%s*$") ~= nil
 		or text:match("^%s*end[%s%),;]*$") ~= nil
@@ -9,7 +11,7 @@ end
 
 -- Custom ufo provider: indent folds where a block's closing line belongs to the block.
 -- Returns 0-based {startLine, endLine} ranges, as nvim-ufo expects.
-local function cinch_provider(bufnr)
+local function fold_provider(bufnr)
 	local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
 	local ts = vim.bo[bufnr].tabstop
 	local sw = vim.bo[bufnr].shiftwidth
@@ -64,7 +66,7 @@ local function cinch_provider(bufnr)
 end
 
 -- `first line ⋯ last line (count)` for a closed fold.
-local function cinch_fold_text(virt_text, lnum, end_lnum, width, truncate)
+local function fold_text(virt_text, lnum, end_lnum, width, truncate)
 	local last = vim.trim(
 		vim.api.nvim_buf_get_lines(0, end_lnum - 1, end_lnum, false)[1] or ""
 	)
@@ -98,11 +100,9 @@ local function cinch_fold_text(virt_text, lnum, end_lnum, width, truncate)
 end
 
 return {
-	group = "coding",
-	event = { "BufReadPost", "BufNewFile" },
-	order = 50,
 	{ -- shell-raining: hlchunk.nvim
 		"shellRaining/hlchunk.nvim",
+		event = { "BufReadPost", "BufNewFile" },
 		config = function()
 			local hlchunk = require("hlchunk")
 			-- Embedded icons (no dependency on core.icons)
@@ -117,7 +117,7 @@ return {
 			hlchunk.setup({
 				line_num = { enable = true, style = "#806d9c" },
 				chunk = {
-					enable = false,
+					enable = true,
 					use_treesitter = true,
 					chars = hlchunk_icons,
 					style = { { fg = "#00ffff" }, { fg = "#ff00ff" } }, -- Custom colors: Cyan + Magenta
@@ -146,27 +146,15 @@ return {
 			-- })
 		end,
 	},
+
 	{ -- nvim-treesitter: (Language Parsers)
 		"nvim-treesitter/nvim-treesitter",
+		version = "main",
+		event = { "BufReadPost", "BufNewFile" },
 		deps = {
 			{
 				"nvim-treesitter/nvim-treesitter-context",
-				keys = {
-					{
-						"[x",
-						function()
-							require("treesitter-context").go_to_context(
-								vim.v.count1
-							)
-						end,
-						desc = "Jump to context",
-					},
-					{
-						"<leader>tc",
-						"<cmd>TSContext toggle<cr>",
-						desc = "Toggle Treesitter context",
-					},
-				},
+				keys = keys.spec("nvim-treesitter-context"), -- configs/keymaps/plugins.lua
 			},
 			{
 				"nvim-treesitter/nvim-treesitter-textobjects",
@@ -191,8 +179,7 @@ return {
 			vim.api.nvim_create_autocmd("User", {
 				pattern = "TSUpdate",
 				callback = function()
-					require("nvim-treesitter.parsers").lua.install_info.generate =
-						true
+					require("nvim-treesitter.parsers").lua.install_info.generate = true
 				end,
 			})
 		end,
@@ -200,60 +187,90 @@ return {
 			-- ================================
 			-- Tree-sitter
 			-- ================================
-			-- Define languages which will have parsers installed and auto enabled
-			-- After changing this, restart Neovim once to install necessary parsers. Wait
-			-- for the installation to finish before opening a file for added language(s).
-			local ts_languages = {
-				"bash",
-				"c",
-				"comment",
-				"cpp",
-				"css",
-				"diff",
-				"dockerfile",
-				"gitcommit",
-				"git_config",
-				"git_rebase",
-				"go",
-				"gomod",
-				"gowork",
-				"gosum",
-				"html",
-				"http",
-				"javascript",
-				"json",
-				"latex",
-				"lua",
-				"luadoc",
-				"luap",
-				"make",
-				"markdown",
-				"markdown_inline",
-				"printf",
-				"python",
-				"query",
-				"regex",
-				"rust",
-				"ssh_config",
-				"svelte",
-				"typescript",
-				"vim",
-				"vimdoc",
-				"yaml",
-				"tsx",
-				"scss",
-				"typst",
-			}
-			local isnt_installed = function(lang)
+			-- Parsers install on demand: the first file of a filetype installs that
+			-- filetype's parser (and what it requires) if Neovim can't find one.
+			-- `:TSInstall <lang>` adds one by hand.
+			local requested = {} -- asked for this session, so a failure isn't retried per file
+			local queue, busy = {}, false
+
+			local function has_parser(lang)
 				return #vim.api.nvim_get_runtime_file(
-					"parser/" .. lang .. ".*",
-					false
-				) == 0
+						"parser/" .. lang .. ".*",
+						false
+					) > 0
 			end
-			local to_install = vim.tbl_filter(isnt_installed, ts_languages)
-			if #to_install > 0 then
-				require("nvim-treesitter").install(to_install)
+
+			-- Highlight the open buffers that were waiting for `lang`
+			local function start_highlight(lang)
+				-- queries looked up before the install are cached as missing
+				vim.treesitter.query.get:clear()
+				for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+					local ft = vim.bo[buf].filetype
+					if
+						vim.api.nvim_buf_is_loaded(buf)
+						and vim.treesitter.language.get_lang(ft) == lang
+					then
+						-- configs/autocmds.lua decides which buffers get it
+						vim.api.nvim_buf_call(buf, function()
+							vim.api.nvim_exec_autocmds("FileType", {
+								group = "user_TreesitterStart",
+								pattern = ft,
+								modeline = false,
+							})
+						end)
+					end
+				end
 			end
+
+			-- One at a time: nvim-treesitter blocks the editor when two installs
+			-- share a dependency (tsx and typescript)
+			local function install_next()
+				local lang = not busy and table.remove(queue, 1)
+				if not lang then
+					return
+				end
+				busy = true
+				require("nvim-treesitter")
+					.install(lang)
+					:await(vim.schedule_wrap(function()
+						busy = false
+						if has_parser(lang) then
+							start_highlight(lang)
+						end
+						install_next()
+					end))
+			end
+
+			local function ensure_parser(buf)
+				-- files only: picker previews and plugin windows don't install
+				if not vim.api.nvim_buf_is_loaded(buf) or vim.bo[buf].buftype ~= "" then
+					return
+				end
+				local lang = vim.treesitter.language.get_lang(vim.bo[buf].filetype)
+				if
+					not lang
+					or requested[lang]
+					or has_parser(lang)
+					or not require("nvim-treesitter.parsers")[lang]
+				then
+					return
+				end
+				requested[lang] = true
+				queue[#queue + 1] = lang
+				install_next()
+			end
+
+			vim.api.nvim_create_autocmd("FileType", {
+				group = vim.api.nvim_create_augroup(
+					"user_TreesitterInstall",
+					{ clear = true }
+				),
+				callback = function(ev)
+					ensure_parser(ev.buf)
+				end,
+			})
+			-- The file that loaded this plugin may already have its filetype
+			vim.tbl_map(ensure_parser, vim.api.nvim_list_bufs())
 
 			-- Fixed, small window: height changes between scopes read as flicker
 			require("treesitter-context").setup({
@@ -271,102 +288,37 @@ return {
 				},
 				move = { set_jumps = true },
 			})
-			local sel = require("nvim-treesitter-textobjects.select")
-			local move = require("nvim-treesitter-textobjects.move")
-			local swap = require("nvim-treesitter-textobjects.swap")
-			local map = vim.keymap.set
-
-			-- Text objects: use with d, c, y, v  (e.g. daf, cif, vac)
-			for key, obj in pairs({
-				af = "@function.outer",
-				["if"] = "@function.inner",
-				ac = "@class.outer",
-				ic = "@class.inner",
-				aa = "@parameter.outer",
-				ia = "@parameter.inner",
-			}) do
-				map({ "x", "o" }, key, function()
-					sel.select_textobject(obj, "textobjects")
-				end)
-			end
-
-			-- Motions
-			map({ "n", "x", "o" }, "]f", function()
-				move.goto_next_start("@function.outer", "textobjects")
-			end)
-			map({ "n", "x", "o" }, "[f", function()
-				move.goto_previous_start("@function.outer", "textobjects")
-			end)
-			map({ "n", "x", "o" }, "]c", function()
-				move.goto_next_start("@class.outer", "textobjects")
-			end)
-			map({ "n", "x", "o" }, "[c", function()
-				move.goto_previous_start("@class.outer", "textobjects")
-			end)
-			map({ "n", "x", "o" }, "]a", function()
-				move.goto_next_start("@parameter.inner", "textobjects")
-			end)
-			map({ "n", "x", "o" }, "[a", function()
-				move.goto_previous_start("@parameter.inner", "textobjects")
-			end)
-
-			-- Swap arguments
-			map("n", "<leader>a", function()
-				swap.swap_next("@parameter.inner")
-			end, { desc = "Swap with next parameter" })
-			map("n", "<leader>A", function()
-				swap.swap_previous("@parameter.inner")
-			end, { desc = "Swap with previous parameter" })
-
-			-- vim.g._ts_force_sync_parsing = true
-			vim.keymap.set("n", "[T", function()
-				require("treesitter-context").go_to_context(vim.v.count1)
-			end, { silent = true, desc = "Jump to upper context" })
+			keys.set("nvim-treesitter-textobjects") -- objects, motions, swaps
 		end,
 	},
+
 	{ -- nvim-ufo: code folding
 		"kevinhwang91/nvim-ufo",
 		deps = { "kevinhwang91/promise-async" },
+		event = { "BufReadPost", "BufNewFile" },
 		config = function()
 			require("ufo").setup({
 				provider_selector = function()
-					return cinch_provider
+					return fold_provider
 				end,
-				fold_virt_text_handler = cinch_fold_text,
+				fold_virt_text_handler = fold_text,
 			})
 
-			vim.keymap.set("n", "zR", require("ufo").openAllFolds)
-			vim.keymap.set("n", "zM", require("ufo").closeAllFolds)
+			keys.set("nvim-ufo")
 		end,
 	},
+
 	{ -- substitute: swap text by buffer
 		"gbprod/substitute.nvim",
+		event = { "BufReadPost", "BufNewFile" },
 		config = function()
 			require("substitute").setup({})
-			vim.keymap.set(
-				"n",
-				"s",
-				require("substitute").operator,
-				{ noremap = true }
-			)
-			vim.keymap.set(
-				"n",
-				"ss",
-				require("substitute").line,
-				{ noremap = true }
-			)
-			vim.keymap.set(
-				"n",
-				"S",
-				require("substitute").eol,
-				{ noremap = true }
-			)
-			vim.keymap.set(
-				"x",
-				"s",
-				require("substitute").visual,
-				{ noremap = true }
-			)
+			keys.set("substitute.nvim")
 		end,
+	},
+	{
+		"windwp/nvim-autopairs",
+		event = { "InsertEnter" },
+		opts = {},
 	},
 }

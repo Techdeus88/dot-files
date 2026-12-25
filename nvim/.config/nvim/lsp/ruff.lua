@@ -23,13 +23,21 @@
 ---   }
 --- })
 --- ```
----
---- Refer to the [documentation](https://docs.astral.sh/ruff/editors/) for more details.
-
 ---@type vim.lsp.Config
 return {
-    cmd = { 'ruff', 'server' },
-    filetypes = { 'python' },
-    root_markers = { 'pyproject.toml', 'ruff.toml', '.ruff.toml', '.git' },
-    settings = {},
+  cmd = { 'ruff', 'server' },
+  cmd_env = { RUFF_TRACE = 'messages' },
+  filetypes = { 'python' },
+  root_markers = { 'pyproject.toml', 'ruff.toml', '.ruff.toml', '.git' },
+  settings = {},
+  ---@type vim.lsp.Config
+  init_options = {
+    settings = {
+      logLevel = 'error',
+    },
+  },
+  on_attach = function(client)
+    -- Disable hover in favor of Pyright
+    client.server_capabilities.hoverProvider = false
+  end,
 }

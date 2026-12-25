@@ -10,6 +10,7 @@
 -- Backed by `Config.lsp`, `Config.linting` and `Config.formatting` from
 -- 'plugin/langs/'.
 local M = {}
+
 local Formatter = require("core.langs.20_formatters")
 local Linter = require("core.langs.30_linters")
 local Lsp = require("core.langs.10_languages")
@@ -109,7 +110,7 @@ end
 local function linter_items(scope, bufnr)
 	if scope == "buffer" then
 		local items = {}
-		for _, l in ipairs(Config.linting.list_linters(bufnr, { all = true })) do
+		for _, l in ipairs(Linter.list_linters(bufnr, { all = true })) do
 			table.insert(items, {
 				name = l.name,
 				cmd = l.exe,
@@ -125,8 +126,8 @@ local function linter_items(scope, bufnr)
 	end
 
 	local by_name = {}
-	for ft in vim.spairs(Config.linting.linters_by_ft) do
-		for _, l in ipairs(Config.linting.list_linters(ft, { all = true })) do
+	for ft in vim.spairs(Linter.linters_by_ft) do
+		for _, l in ipairs(Linter.list_linters(ft, { all = true })) do
 			by_name[l.name] = by_name[l.name]
 				or {
 					name = l.name,
@@ -150,7 +151,7 @@ end
 local function formatter_items(scope, bufnr)
 	if scope == "buffer" then
 		local items = {}
-		for _, f in ipairs(Config.formatting.list_all_formatters(bufnr)) do
+		for _, f in ipairs(Formatter.list_all_formatters(bufnr)) do
 			table.insert(items, {
 				name = f.name,
 				cmd = f.cmd,
@@ -278,7 +279,14 @@ function M.open(opts)
 		finder = function(p)
 			return collect(p.scope, p.bufnr)
 		end,
-		on_show = set_title,
+		on_show = function(picker)
+			set_title(picker)
+			-- Keep the global key-hint footer (snacks picker opts' on_show in plugins/00_index.lua)
+			local base = Snacks.config.picker and Snacks.config.picker.on_show
+			if base then
+				base(picker)
+			end
+		end,
 		format = function(item, picker)
 			local kind = KINDS[item.kind]
 			local scope_hint = (

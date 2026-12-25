@@ -62,6 +62,7 @@ tab.normal = {
 	{ "<leader><tab>]", "<cmd>tabnext<cr>", "Next Tab" },
 	{ "<leader><tab>[", "<cmd>tabprevious<cr>", "Previous Tab" },
 	{ "<leader><tab>d", "<cmd>tabclose<cr>", "Close Tab" },
+	{ "<leader><tab>r", "<cmd>TabRename<cr>", "Rename Tab" },
 	{
 		"<leader><tab>M",
 		"<Cmd>tabmove<CR>",

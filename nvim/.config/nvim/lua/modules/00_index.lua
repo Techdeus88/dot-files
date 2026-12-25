@@ -1,3 +1,5 @@
+local keys = require("configs.keys")
+
 local function has_open_file()
 	for _, buf in ipairs(vim.api.nvim_list_bufs()) do
 		if
@@ -82,106 +84,21 @@ local function setup_mini(modules)
 	end
 end
 
-local opens_directory = require("configs.funcs.global").opens_directory()
-
 return {
-	group = "start",
-	load = "now",
-	order = 10,
-	{ -- colorscheme: oxidescheme
-		"oxidescheme/nvim",
-		name = "oxide",
-		load = "now",
-		cond = true,
-		config = function()
-			require("oxide").setup()
-			vim.cmd.colorscheme("oxide")
-		end,
-	},
 	{ -- dotenv: manage and load env variables
 		"ellisonleao/dotenv.nvim",
 		load = "now",
 		opts = { enable_on_load = true, verbose = false },
 	},
-	{ -- auto-session: auto save/load session
-		"rmagatti/auto-session",
-		load = opens_directory and "now" or "later", -- a directory can turn auto-save off
-		init = function()
-			vim.api.nvim_create_autocmd("StdinReadPre", {
-				callback = function()
-					vim.g.piped_input = true
-				end,
-			})
-		end,
-		opts = {
-			enabled = true,
-			pre_save_cmds = { "cclose" },
-			auto_restore = false,
-			lazy_support = false, -- skips a search for lazy.nvim at startup
-			auto_save = true,
-			git_use_branch_name = false,
-			git_auto_restore_on_branch_change = false,
-			bypass_save_filetypes = { "alpha", "dashboard", "snacks_dashboard" },
-		},
-		after = function()
-			vim.g.in_pager_mode = vim.g.piped_input == true -- never save piped input
-			vim.keymap.set(
-				"n",
-				"<leader>sL",
-				"<cmd>silent AutoSession restore<cr>",
-				{ desc = "Restore session" }
-			)
-			vim.keymap.set(
-				"n",
-				"<leader>sS",
-				"<cmd>AutoSession save<cr>",
-				{ desc = "Save session" }
-			)
-		end,
-	},
-	{ -- Rneal-icons.nvim (All SVG and real icons)
-		"Mirsmog/real-icons.nvim",
-		load = "later",
-		build = ":RealIcons install",
-		deps = { "nvim-mini/mini.nvim", "folke/snacks.nvim" },
-		config = function()
-			require("real-icons").setup({
-				integrations = {
-					mini_files = true,
-					snacks_picker = true,
-					neo_tree = true,
-				},
-			})
-		end,
-	},
+
 	{ -- mini.nvim: mini modules 45+
 		"nvim-mini/mini.nvim",
-		load = "later",
-		-- One entry per module, set up by `setup_mini` (top of this file)
-		config = function(_, modules)
-			setup_mini(modules)
-		end,
+		load = "now",
 		opts = {
 			animate = false,
-			icons = false,
-			sessions = false,
-			misc = {
-				load = "later",
+			icons = {
+				load = "now",
 				config = function()
-					local MiniMisc = require("mini.misc")
-					MiniMisc.setup()
-					MiniMisc.setup_auto_root(
-						{ ".git", "go.mod", "package.json" },
-						function(path)
-							return vim.fs.dirname(path)
-						end
-					)
-					-- -- Restore latest cursor position on file open
-					-- MiniMisc.setup_restore_cursor()
-					-- Synchronize terminal emulator background with Neovim's background to remove
-					-- possibly different color padding around Neovim instance
-					MiniMisc.setup_termbg_sync()
-
 					local ext3_blocklist =
 						{ scm = true, txt = true, yml = true }
 					local ext4_blocklist = { json = true, yaml = true }
@@ -198,10 +115,20 @@ return {
 					Config.later(MiniIcons.tweak_lsp_kind)
 				end,
 			},
+			sessions = false,
+			misc = {
+				load = "later",
+				config = function()
+					local MiniMisc = require("mini.misc")
+					MiniMisc.setup()
+					-- Synchronize terminal emulator background with Neovim's background to remove
+					-- possibly different color padding around Neovim instance
+					MiniMisc.setup_termbg_sync()
+				end,
+			},
 			-- smart-splits owns `<C-hjkl>`/`<M-hjkl>`; options live in 'plugin/10_options.lua'
 			basics = {
-				priority = 1000,
-				load = "later",
+				load = "now",
 				config = function()
 					require("mini.basics").setup({
 						options = {
@@ -213,53 +140,9 @@ return {
 				end,
 			},
 			extra = true,
-			statuscolumn = {
-				event = "BufReadPre",
-				config = function()
-					vim.o.signcolumn = "yes:2"
-					local MiniStatusColumn = require("mini.statuscolumn")
-					-- Right-align every number, including the cursor line (built-in `%l`
-					-- left-aligns it with 'relativenumber'). Returns "ln "; the leading space
-					-- lives in the spec because `%{%...%}` drops leading whitespace.
-					Config.ui.statuscolumn_lnum = function()
-						local wo = vim.wo
-						if not (wo.number or wo.relativenumber) then
-							return ""
-						end
-						local digits = #tostring(vim.api.nvim_buf_line_count(0))
-						local width = math.max(wo.numberwidth - 1, digits)
-						-- Wrapped and virtual lines keep the width but show no number
-						if vim.v.virtnum ~= 0 then
-							return string.rep(" ", width + 1)
-						end
-						local relnum = vim.v.relnum
-						local show_rel = wo.relativenumber and relnum ~= 0
-						local lnum = show_rel and relnum
-							or (wo.number and vim.v.lnum or 0)
-						return string.format("%" .. width .. "d ", lnum)
-					end
-					-- Layout " ln <icon> ": number, then the 2-cell sign column (icon plus
-					-- padding), so no extra separator is needed
-					local spec = {
-						{
-							format = "ls",
-							lnum = " %{%v:lua.Config.ui.statuscolumn_lnum()%}",
-							sep = "",
-						},
-					}
-
-					MiniStatusColumn.setup({
-						content = MiniStatusColumn.gen_content.main(spec),
-					})
-				end,
-			},
+			statuscolumn = false, -- core/ui/statuscolumn.lua draws it
 			indentscope = false,
-			pick = {
-				event = "BufReadPre",
-				config = function()
-					require("mini.pick").setup({})
-				end,
-			},
+			pick = false,
 			files = {
 				load = "later",
 				config = function()
@@ -272,11 +155,11 @@ return {
 							vim.fn.stdpath("config"),
 							{ desc = "Config" }
 						)
-						local cinch_plugins = vim.fn.stdpath("data")
+						local pep_plugins = vim.fn.stdpath("data")
 							.. "/site/pack/core/opt"
 						MiniFiles.set_bookmark(
 							"p",
-							cinch_plugins,
+							pep_plugins,
 							{ desc = "Plugins" }
 						)
 						MiniFiles.set_bookmark(
@@ -293,43 +176,15 @@ return {
 						"Add bookmarks"
 					)
 
-					-- Shift+Enter opens a file in a split to the right; directories open as usual
-					local open_vsplit = function()
-						local entry = MiniFiles.get_fs_entry()
-						if not entry or entry.fs_type ~= "file" then
-							return MiniFiles.go_in()
-						end
-						local target =
-							MiniFiles.get_explorer_state().target_window
-						local new_win = vim.api.nvim_win_call(target, function()
-							vim.cmd("belowright vsplit")
-							return vim.api.nvim_get_current_win()
-						end)
-						MiniFiles.set_target_window(new_win)
-						MiniFiles.go_in({ close_on_file = true })
-					end
-					local map_vsplit = function(args)
-						vim.keymap.set("n", "<S-CR>", open_vsplit, {
-							buffer = args.data.buf_id,
-							desc = "Open in right split",
-						})
-					end
 					Config.new_autocmd(
 						"User",
 						"MiniFilesBufferCreate",
-						map_vsplit,
+						function(args)
+							keys.attach("mini.files", args.data.buf_id)
+						end,
 						"Map Shift+Enter to vsplit"
 					)
-					vim.keymap.set("n", "-", function()
-						require("mini.files").open(nil, true)
-					end, { desc = "Open Mini Files" })
-
-					vim.keymap.set("n", "<leader>-", function()
-						require("mini.files").open(
-							vim.api.nvim_buf_get_name(0),
-							true
-						)
-					end, { desc = "Open Mini Files" })
+					keys.set("mini.files")
 				end,
 			},
 			-- gitsigns owns git hunks and signs
@@ -339,9 +194,7 @@ return {
 					local mini_diff = require("mini.diff")
 
 					mini_diff.setup({ view = { style = "number" } })
-					vim.keymap.set("n", "<leader>uo", function()
-						mini_diff.toggle_overlay(0)
-					end, { desc = "Toggle diff" })
+					keys.set("mini.diff")
 				end,
 			},
 			-- blink.cmp owns cmdline completion; the native wildmenu would fight it
@@ -363,12 +216,7 @@ return {
 			--         },
 			--     },
 			-- },
-			git = {
-				event = "BufReadPre",
-				config = function()
-					require("mini.git").setup()
-				end,
-			},
+			git = false,
 			align = {
 				event = "BufReadPre",
 				config = function()
@@ -381,12 +229,7 @@ return {
 					require("mini.bracketed").setup({
 						conflict = { suffix = "" },
 					})
-					vim.keymap.set("n", "[n", function()
-						require("mini.bracketed").conflict("backward")
-					end, { desc = "Previous conflict" })
-					vim.keymap.set("n", "]n", function()
-						require("mini.bracketed").conflict("forward")
-					end, { desc = "Next conflict" })
+					keys.set("mini.bracketed")
 				end,
 			},
 			bufremove = {
@@ -424,7 +267,7 @@ return {
 					require("mini.jump").setup()
 				end,
 			},
-			jump2d = { opts = {}, load = "later" },
+			jump2d = { opts = {}, event = "BufReadPre" },
 			-- Shifted so `<M-hjkl>` stays with smart-splits resizing
 			move = {
 				load = "later",
@@ -475,10 +318,6 @@ return {
 			},
 			ai = {
 				load = "later",
-				keys = {
-					{ "ga", mode = { "n", "v" }, desc = "Align" },
-					{ "gA", mode = { "n", "v" }, desc = "Align Preview" },
-				},
 				config = function()
 					local MiniAi = require("mini.ai")
 					MiniAi.setup({
@@ -511,24 +350,7 @@ return {
 				opts = {},
 				config = function()
 					require("mini.operators").setup()
-					-- Create mappings for swapping adjacent arguments. Notes:
-					-- - Relies on `a` argument textobject from 'mini.ai'.
-					-- - It is not 100% reliable, but mostly works.
-					-- - It overrides `:h (` and `:h )`.
-					-- Explanation: `gx`-`ia`-`gx`-`ila` <=> exchange current and last argument
-					-- Usage: when on `a` in `(aa, bb)` press `)` followed by `(`.
-					vim.keymap.set(
-						"n",
-						"(",
-						"gxiagxila",
-						{ remap = true, desc = "Swap arg left" }
-					)
-					vim.keymap.set(
-						"n",
-						")",
-						"gxiagxina",
-						{ remap = true, desc = "Swap arg right" }
-					)
+					keys.set("mini.operators") -- swap adjacent arguments with ( and )
 				end,
 			},
 			splitjoin = { load = "later", opts = {} },
@@ -583,29 +405,7 @@ return {
 						},
 					})
 
-					-- Keep built-in navigation characters, but force a map refresh and center
-					-- the cursor (open enough folds) when jumping to a match
-					for _, key in ipairs({ "n", "N" }) do
-						local rhs = key
-							.. "zzzv"
-							.. "<Cmd>lua MiniMap.refresh({}, { lines = false, scrollbar = false })<CR>"
-						vim.keymap.set("n", key, rhs, {
-							desc = "Search " .. key .. " (centered)",
-						})
-					end
-
-					local map_map = function(suffix, call, desc)
-						vim.keymap.set(
-							"n",
-							"<Leader>uM" .. suffix,
-							"<Cmd>lua MiniMap." .. call .. "<CR>",
-							{ desc = desc }
-						)
-					end
-					map_map("f", "toggle_focus()", "Map Focus (toggle)")
-					map_map("r", "refresh()", "Map Refresh")
-					map_map("s", "toggle_side()", "Map Side (toggle)")
-					map_map("t", "toggle()", "Map Toggle")
+					keys.set("mini.map")
 				end,
 			},
 			visits = {
@@ -626,46 +426,10 @@ return {
 					local MiniVisits = require("mini.visits")
 					MiniVisits.setup()
 
-					local map_vis = function(keys, call, desc)
-						vim.keymap.set(
-							"n",
-							"<Leader>" .. keys,
-							"<Cmd>lua MiniVisits." .. call .. "<CR>",
-							{ desc = "MiniVisits: " .. desc }
-						)
-					end
-
-					-- Manual labels
-					map_vis("va", "add_label()", "Add label")
-					map_vis("vA", "remove_label()", "Remove label")
-					map_vis("vl", 'select_label("", "")', "Select label (all)")
-					map_vis("vL", "select_label()", "Select label (cwd)")
-
-					-- Sort selects
-					local map_select = function(
-						keys,
-						desc,
-						select_global,
-						recency_weight
-					)
-						vim.keymap.set("n", "<Leader>" .. keys, function()
-							local cwd = select_global and "" or vim.fn.getcwd()
-							local sort = MiniVisits.gen_sort.default({
-								recency_weight = recency_weight,
-							})
-							MiniVisits.select_path(cwd, { sort = sort })
-						end, { desc = desc })
-					end
-					map_select("vr", "Select recent (all)", true, 1)
-					map_select("vR", "Select recent (cwd)", false, 1)
-					map_select("vf", "Select frequent (all)", true, 0)
-					map_select("vF", "Select frequent (cwd)", false, 0)
+					keys.set("mini.visits")
 				end,
 			},
 			cursorword = false,
-			--     event = 'BufReadPre',
-			--     config = function() require('mini.cursorword').setup() end,
-			-- },
 			statusline = false,
 			tabline = false,
 			starter = false,
@@ -681,10 +445,15 @@ return {
 			doc = false,
 			fuzzy = false,
 		},
+		-- One entry per module, set up by `setup_mini` (top of this file)
+		config = function(_, modules)
+			setup_mini(modules)
+		end,
 	},
+
 	{ -- snacks.nvim: snacks modules 30+
 		"folke/snacks.nvim",
-		load = "later",
+		load = "now",
 		opts = {
 			animate = { enabled = false },
 			bigfile = { enabled = true },
@@ -759,10 +528,29 @@ return {
 			grep_buffers = {},
 			dashboard = { enabled = false },
 		},
+		main = "snacks",
+		keys = keys.spec("snacks.nvim"), -- configs/keymaps/plugins.lua
 	},
+
+	{ -- Real-icons.nvim (All SVG and real icons)
+		"Mirsmog/real-icons.nvim",
+		load = "now",
+		build = ":RealIcons install",
+		deps = { "nvim-mini/mini.nvim", "folke/snacks.nvim" },
+		config = function()
+			require("real-icons").setup({
+				integrations = {
+					mini_files = true,
+					snacks_picker = true,
+					neo_tree = false,
+				},
+			})
+		end,
+	},
+
 	{ -- which-key.nvim: a keymapper
 		"folke/which-key.nvim",
-		load = "later",
+		load = "now",
 		opts = {
 			preset = "helix",
 			-- <auto> adds a trigger for every prefix that has mappings: <leader>, g, z, [, ], s, <c-w>...
@@ -772,6 +560,7 @@ return {
 				{
 					mode = { "n", "x" },
 					{ "<leader><tab>", group = "tabs" },
+					{ "<leader>a", group = "actions" },
 					{
 						"<leader>b",
 						group = "buffer",
@@ -779,12 +568,13 @@ return {
 							return require("which-key.extras").expand.buf()
 						end,
 					},
-					{ "<leader>c", group = "code/cinch" },
+					{ "<leader>c", group = "code/pep" },
 					{ "<leader>d", group = "debug" },
 					{ "<leader>f", group = "file" },
 					{ "<leader>fC", group = "copy path" },
 					{ "<leader>g", group = "git" },
 					{ "<leader>gh", group = "hunks" },
+					{ "<leader>gr", group = "review" },
 					{ "<leader>G", group = "gitsigns" },
 					{ "<leader>l", group = "lsp" },
 					{ "<leader>lw", group = "workspace" },
@@ -792,8 +582,8 @@ return {
 					{ "<leader>n", group = "notes" },
 					{ "<leader>p", group = "pomodoro", mode = "n" },
 					{ "<leader>P", group = "profiler" },
-					{ "<leader>q", group = "quit" },
-					{ "<leader>s", group = "session/scratch/split" },
+					{ "<leader>q", group = "quit/session" },
+					{ "<leader>s", group = "scratch/split" },
 					{ "<leader>t", group = "toggle" },
 					{
 						"<leader>u",
@@ -815,7 +605,8 @@ return {
 						group = "diagnostics/quickfix",
 						icon = { icon = "󱖫 ", color = "green" },
 					},
-					{ "<leader>z", group = "dashboard" },
+					{ "<leader>y", group = "yank/paste" },
+					{ "<leader>z", group = "views" },
 				},
 
 				-- ── built-in prefixes ────────────────────────────
@@ -826,62 +617,18 @@ return {
 				{ "s", group = "surround", mode = { "n", "x" } },
 				{ "z", group = "fold" },
 
-				-- ── which-key helpers ────────────────────────────
-				{
-					"<leader>?",
-					function()
-						require("which-key").show({ global = false })
-					end,
-					desc = "Buffer keymaps (which-key)",
-				},
-				{
-					"<c-w><space>",
-					function()
-						require("which-key").show({
-							keys = "<c-w>",
-							loop = true,
-						})
-					end,
-					desc = "Window hydra mode (which-key)",
-				},
-
-				-- ── copy path ────────────────────────────────────
-				{
-					"<leader>fCf",
-					function()
-						local path = vim.fn.expand("%:p")
-						vim.fn.setreg("+", path)
-						vim.notify("Copied full file path: " .. path)
-					end,
-					desc = "Copy full file path",
-				},
-				{
-					"<leader>fCn",
-					function()
-						local name = vim.fn.expand("%:t")
-						vim.fn.setreg("+", name)
-						vim.notify("Copied file name: " .. name)
-					end,
-					desc = "Copy file name",
-				},
-				{
-					"<leader>fCr",
-					function()
-						local rel_path = vim.fn.expand("%:.")
-						vim.fn.setreg("+", rel_path)
-						vim.notify("Copied relative file path: " .. rel_path)
-					end,
-					desc = "Copy relative file path",
-				},
+				-- which-key's own keys and the copy-path keys: configs/keymaps/plugins.lua
 			},
 		},
 		config = function(_, opts)
 			require("which-key").setup(opts)
+			keys.set("which-key.nvim")
 		end,
 	},
+
 	{ -- miniharp.nvim: mark files & view them
 		"vieitesss/miniharp.nvim",
-		load = "later",
+		load = "now",
 		config = function()
 			require("miniharp").setup({ show_on_autoload = true })
 		end,

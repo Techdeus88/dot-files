@@ -1,7 +1,4 @@
 return {
-	group = "markdown",
-	ft = { "markdown", "obsidian" },
-	order = 100,
 	{ -- Render markdown (all .md, .txt files)
 		"MeanderingProgrammer/render-markdown.nvim",
 		ft = { "markdown", "obsidian" },
@@ -10,11 +7,12 @@ return {
 			restart_highlighter = false,
 			sign = { enabled = false },
 			pipe_table = { border_enabled = false },
-			anti_conceal = { enabled = true },
-			-- Read-only views (hover docs, the vim.pack report): keep the
-			-- cursor row rendered so text never shifts under the cursor
-			overrides = {
-				buftype = { nofile = { anti_conceal = { enabled = false } } },
+			-- Keep the cursor row rendered so text never shifts or resizes
+			-- under the cursor. Toggle raw view with :RenderMarkdown toggle
+			anti_conceal = { enabled = false },
+			win_options = {
+				-- Native conceal: also keep markup hidden on the cursor line
+				concealcursor = { rendered = "nvic" },
 			},
 			heading = {
 				sign = false,
@@ -70,6 +68,5 @@ return {
 		build = function()
 			vim.fn["mkdp#util#install"]()
 		end,
-		-- config = function() vim.notify("Markdown Preview loaded on FileType markdown") end,
 	},
 }

@@ -1,5 +1,5 @@
 return {
-	{
+	{ -- live-preview: for a browser use inside neovim
 		"brianhuster/live-preview.nvim",
 		cmd = { "LivePreview" },
 		deps = {

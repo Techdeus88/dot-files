@@ -2,6 +2,14 @@
 ---@module "core.funcs.system"
 local M = {}
 
+---@param errors string[]
+---@return nil
+M.report_errors = function(errors)
+	for _, err in ipairs(errors) do
+		vim.notify(err, vim.log.levels.ERROR)
+	end
+end
+
 -- Executes a shell command with sudo by piping the user's password via stdin.
 -- Uses `-p ''` to suppress sudo's own password prompt and reads it via inputsecret.
 ---@param cmd string  Shell command to run as root (must be properly escaped)
